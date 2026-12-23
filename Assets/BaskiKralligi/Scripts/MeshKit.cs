@@ -112,6 +112,82 @@ namespace BaskiKralligi
             var d = c * Mathf.Cos(w) + Vector3.forward * Mathf.Sin(w);
             return (c * R + d * r, d);
         });
+
+        /// <summary>Kapalı bir yan profili (x, y) z ekseninde kalınlaştırır; bevel kenarları yumuşatır. Araba gövdesi gibi.</summary>
+        public static Shape Prism(float depth, float bevel, params float[] xy)
+        {
+            int m = xy.Length / 2;
+            var p = new List<Vector2>();
+            for (int i = 0; i < m; i++) p.Add(new Vector2(xy[i * 2], xy[i * 2 + 1]));
+            float area = 0;
+            for (int i = 0; i < m; i++) { var a = p[i]; var b = p[(i + 1) % m]; area += a.x * b.y - b.x * a.y; }
+            if (area < 0) p.Reverse();
+
+            Vector2 Out(Vector2 a, Vector2 b) { var d = (b - a).normalized; return new Vector2(d.y, -d.x); }
+            Vector2[] Grow(float by)
+            {
+                var o = new Vector2[m];
+                for (int i = 0; i < m; i++)
+                {
+                    Vector2 n0 = Out(p[(i + m - 1) % m], p[i]), n1 = Out(p[i], p[(i + 1) % m]);
+                    o[i] = p[i] + (n0 + n1) * (by / Mathf.Max(.4f, 1 + Vector2.Dot(n0, n1)));
+                }
+                return o;
+            }
+
+            var v = new List<Vector3>(); var nn = new List<Vector3>(); var t = new List<int>();
+            float h = depth / 2;
+            var rings = bevel > 0
+                ? new[] { (-h - bevel, 0f), (-h - bevel * .3f, bevel * .7f), (-h, bevel), (h, bevel), (h + bevel * .3f, bevel * .7f), (h + bevel, 0f) }
+                : new[] { (-h, 0f), (h, 0f) };
+            for (int r = 0; r + 1 < rings.Length; r++)
+            {
+                var a = Grow(rings[r].Item2); var b = Grow(rings[r + 1].Item2);
+                for (int i = 0; i < m; i++)
+                {
+                    int j = (i + 1) % m, s0 = v.Count;
+                    v.Add(new Vector3(a[i].x, a[i].y, rings[r].Item1)); v.Add(new Vector3(a[j].x, a[j].y, rings[r].Item1));
+                    v.Add(new Vector3(b[j].x, b[j].y, rings[r + 1].Item1)); v.Add(new Vector3(b[i].x, b[i].y, rings[r + 1].Item1));
+                    var o = Out(p[i], p[j]);
+                    var n = Vector3.Cross(v[s0 + 1] - v[s0], v[s0 + 3] - v[s0]).normalized;
+                    if (n.x * o.x + n.y * o.y < 0) n = -n;
+                    for (int q = 0; q < 4; q++) nn.Add(n);
+                    foreach (int q in new[] { 0, 1, 2, 0, 2, 3 }) t.Add(s0 + q);
+                }
+            }
+            var tri = Triangulate(p);
+            foreach (float side in new[] { -1f, 1f })
+            {
+                int s0 = v.Count;
+                foreach (var q in p) { v.Add(new Vector3(q.x, q.y, side * (h + bevel))); nn.Add(new Vector3(0, 0, side)); }
+                foreach (int q in tri) t.Add(s0 + q);
+            }
+            return new Shape { v = v.ToArray(), n = nn.ToArray(), t = t.ToArray() };
+        }
+
+        /// <summary>Kulak kesme yöntemiyle çokgeni üçgenlere böler (saat yönünün tersine sıralı noktalar).</summary>
+        static List<int> Triangulate(List<Vector2> p)
+        {
+            static float Turn(Vector2 a, Vector2 b, Vector2 c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            var left = new List<int>(); var t = new List<int>();
+            for (int i = 0; i < p.Count; i++) left.Add(i);
+            while (left.Count > 2)
+            {
+                bool cut = false;
+                for (int i = 0; i < left.Count && !cut; i++)
+                {
+                    int a = left[(i + left.Count - 1) % left.Count], b = left[i], c = left[(i + 1) % left.Count];
+                    if (Turn(p[a], p[b], p[c]) <= 0) continue;
+                    bool inside = false;
+                    foreach (int q in left)
+                        if (q != a && q != b && q != c && Turn(p[a], p[b], p[q]) >= 0 && Turn(p[b], p[c], p[q]) >= 0 && Turn(p[c], p[a], p[q]) >= 0) { inside = true; break; }
+                    if (inside) continue;
+                    t.Add(a); t.Add(b); t.Add(c); left.RemoveAt(i); cut = true;
+                }
+                if (!cut) break;
+            }
+            return t;
+        }
     }
 
     /// <summary>Renkli şekilleri tek mesh'te birleştirir: her model tek çizim çağrısı olur.</summary>
@@ -120,6 +196,14 @@ namespace BaskiKralligi
         readonly List<Vector3> v = new(), n = new();
         readonly List<Color32> c = new();
         readonly List<int> t = new();
+        readonly List<BoneWeight> w = new();
+        readonly bool mirror;
+
+        /// <summary>Kemikli modellerde sonraki şekillerin bağlanacağı kemik.</summary>
+        public int bone = -1;
+
+        /// <param name="mirror">Şekiller sokak -Z yönündeymiş gibi verilir, Unity düzenine (+Z) çevrilir.</param>
+        public MeshKit(bool mirror = false) => this.mirror = mirror;
 
         public static Color32 Hex(string s)
         {
@@ -142,20 +226,35 @@ namespace BaskiKralligi
             int start = v.Count;
             for (int i = 0; i < s.v.Length; i++)
             {
-                v.Add(pos + rot * Vector3.Scale(s.v[i], scale));
-                n.Add((rot * new Vector3(s.n[i].x / scale.x, s.n[i].y / scale.y, s.n[i].z / scale.z)).normalized);
-                c.Add(col);
+                var p = pos + rot * Vector3.Scale(s.v[i], scale);
+                var q = (rot * new Vector3(s.n[i].x / scale.x, s.n[i].y / scale.y, s.n[i].z / scale.z)).normalized;
+                if (mirror) { p.z = -p.z; q.z = -q.z; }
+                Vertex(p, q, col, bone, 0, 0);
             }
+            Triangles(s.t, start, s.uniform);
+            return this;
+        }
+
+        public int Count => v.Count;
+
+        public void Vertex(Vector3 p, Vector3 normal, Color32 col, int b0, int b1, float w1)
+        {
+            v.Add(p); n.Add(normal); c.Add(col);
+            if (b0 >= 0) w.Add(new BoneWeight { boneIndex0 = b0, boneIndex1 = b1, weight0 = 1 - w1, weight1 = w1 });
+        }
+
+        /// <summary>Üçgenleri, yüzleri normallerin yönüne bakacak şekilde ekler.</summary>
+        public void Triangles(int[] idx, int start, bool uniform)
+        {
             float Facing(int a, int b, int d) => Vector3.Dot(Vector3.Cross(v[b] - v[a], v[d] - v[a]), n[a] + n[b] + n[d]);
             float all = 0;
-            if (s.uniform) for (int i = 0; i < s.t.Length; i += 3) all += Facing(start + s.t[i], start + s.t[i + 1], start + s.t[i + 2]);
-            for (int i = 0; i < s.t.Length; i += 3)
+            if (uniform) for (int i = 0; i < idx.Length; i += 3) all += Facing(start + idx[i], start + idx[i + 1], start + idx[i + 2]);
+            for (int i = 0; i < idx.Length; i += 3)
             {
-                int a = start + s.t[i], b = start + s.t[i + 1], d = start + s.t[i + 2];
-                if ((s.uniform ? all : Facing(a, b, d)) < 0) (b, d) = (d, b);
+                int a = start + idx[i], b = start + idx[i + 1], d = start + idx[i + 2];
+                if ((uniform ? all : Facing(a, b, d)) < 0) (b, d) = (d, b);
                 t.Add(a); t.Add(b); t.Add(d);
             }
-            return this;
         }
 
         public Mesh Build(string name)
@@ -163,8 +262,55 @@ namespace BaskiKralligi
             var m = new Mesh { name = name };
             if (v.Count > 65000) m.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             m.SetVertices(v); m.SetNormals(n); m.SetColors(c); m.SetTriangles(t, 0);
+            if (w.Count == v.Count) m.boneWeights = w.ToArray();
             m.RecalculateBounds();
             return m;
+        }
+    }
+
+    /// <summary>Koddan çizilen küçük dokular (asfalt, kaldırım, yürüyen bant, kasa ekranı). Koordinatlar sol üstten başlar.</summary>
+    public sealed class Painter
+    {
+        readonly int w, h;
+        readonly Color[] px;
+        readonly System.Random rnd = new(7);
+
+        public Painter(int w, int h, string fill) { this.w = w; this.h = h; px = new Color[w * h]; Box(0, 0, w, h, fill); }
+
+        public float Rnd(float a, float b) => a + (float)rnd.NextDouble() * (b - a);
+
+        public Painter Box(float x, float y, float bw, float bh, string col, float alpha = 1) { Fill(x, y, bw, bh, MeshKit.Hex(col), alpha); return this; }
+
+        void Fill(float x, float y, float bw, float bh, Color c, float alpha)
+        {
+            int x0 = Mathf.Max(0, Mathf.RoundToInt(x)), x1 = Mathf.Min(w, Mathf.RoundToInt(x + bw)), y0 = Mathf.Max(0, Mathf.RoundToInt(y)), y1 = Mathf.Min(h, Mathf.RoundToInt(y + bh));
+            for (int j = y0; j < y1; j++)
+                for (int i = x0; i < x1; i++) { int k = (h - 1 - j) * w + i; px[k] = Color.Lerp(px[k], c, alpha); }
+        }
+
+        public Painter Noise(int n, float a)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                float q = Rnd(1, 2.6f);
+                Fill(Rnd(0, w), Rnd(0, h), q, q, rnd.Next(2) == 0 ? Color.black : Color.white, Rnd(0, a));
+            }
+            return this;
+        }
+
+        public Painter Line(float x0, float y0, float x1, float y1, float width, string col)
+        {
+            float len = Mathf.Max(1, Mathf.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)));
+            for (float d = 0; d <= len; d += .5f) Box(x0 + (x1 - x0) * d / len - width / 2, y0 + (y1 - y0) * d / len - width / 2, width, width, col);
+            return this;
+        }
+
+        public Texture2D Build(string name)
+        {
+            // gölgelendirici rengi gamma uzayında hesapladığı için doku dönüştürülmeden okunur (linear: true)
+            var t = new Texture2D(w, h, TextureFormat.RGBA32, true, true) { name = name, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
+            t.SetPixels(px); t.Apply(true, true);
+            return t;
         }
     }
 

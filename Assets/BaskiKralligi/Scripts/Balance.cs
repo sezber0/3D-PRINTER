@@ -39,14 +39,29 @@ namespace BaskiKralligi
         [Header("Fiyatlar")]
         public double[] roomCost = { 0, 220, 2200, 16000 };
         public double branchCost = 150000;
-        public double secondPrinterMul = 1, thirdPrinterMul = 2.6;
+        [Tooltip("Bir odadaki yazıcıların sütun sırasına göre fiyat çarpanı")]
+        public double[] printerCostMul = { 1, 1, 2.6, 4, 5.5, 7, 9 };
         public double[] levelCostMul = { 0, 1, 2.4, 5.5, 12 };
         public double levelCostBase = 1.3, workerCost = 25, workerGrowth = 2;
         public double branchCostGrowth = 1.9, branchGainGrowth = 2;
+        [Tooltip("Yana büyütme: 1 sağ, 2 sol")]
+        public double[] wingCost = { 0, 480, 7000 };
+        [Tooltip("Satışta ürün değerinin kaç katı ödenir")]
+        public double saleMultiplier = 2;
+
+        [Header("Kasalar")]
+        public double[] tillCost = { 0, 320, 6000 };
+        public double[] cashierCost = { 45, 380, 5200 };
+        public double[] tillLevelCost = { 70, 380, 3800 };
+        public float scanTime = .3f, scanTimePerLevel = .78f;
+
+        [Header("Sen yokken")]
+        public float idleShare = .5f;
+        public float idleMaxHours = 2;
 
         [Header("Sınırlar")]
         public int maxLevel = 5;
-        public int maxWorkers = 10, trayCapacity = 9, counterCapacity = 16, baseCarry = 5, carryPerLevel = 2;
+        public int maxWorkers = 10, workersPerWing = 2, trayCapacity = 9, counterCapacity = 16, baseCarry = 5, carryPerLevel = 2;
 
         [Header("Hareket ve turbo")]
         public float heroSpeed = 5.4f;
@@ -63,6 +78,7 @@ namespace BaskiKralligi
         };
 
         public double WorkerCost(int n) => Math.Round(workerCost * Math.Pow(workerGrowth, n) / 5) * 5;
+        public float ScanTime(int level) => scanTime * Mathf.Pow(scanTimePerLevel, level - 1);
         public int Carry(int level) => baseCarry + level * carryPerLevel;
     }
 }

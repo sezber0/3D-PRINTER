@@ -7,8 +7,8 @@ using Random = UnityEngine.Random;
 
 namespace BaskiKralligi
 {
-    /// <summary>Oyunun kalbi: üretim, taşıma, pedler, kasa ve kamera.
-    /// Müşteriler Game.Customers.cs, işçiler Game.Workers.cs dosyasında.</summary>
+    /// <summary>Oyunun kalbi: üretim, taşıma, pedler, şubeler ve kamera.
+    /// Müşteriler Game.Customers.cs, kasalar Game.Tills.cs, işçiler Game.Workers.cs dosyasında.</summary>
     [RequireComponent(typeof(Sfx))]
     public partial class Game : MonoBehaviour
     {
@@ -20,6 +20,8 @@ namespace BaskiKralligi
         public Balance Balance => balance;
         public Camera Cam => cam;
         public SaveData S { get; private set; }
+        /// <summary>Şu an içinde bulunulan şube.</summary>
+        public BranchData B => S.Branch;
         public Hud Hud { get; private set; }
         public Actor Hero { get; private set; }
         public float Turbo { get; private set; }
@@ -30,9 +32,9 @@ namespace BaskiKralligi
         Sfx sfx;
         Models models;
         UiKit ui;
-        MeshFilter world;
+        MeshFilter ground, world;
         InstancedBatch[] itemBatch, confettiBatch;
-        InstancedBatch coinBatch;
+        InstancedBatch coinBatch, bagBatch;
         Transform arrow, bolt;
         readonly List<Transform> cars = new();
         readonly List<Printer> printers = new();
@@ -45,47 +47,66 @@ namespace BaskiKralligi
         readonly List<FlyCoin> flying = new();
         readonly List<Confetti> confetti = new();
 
-        float time, pickT, dropT, payT, cashT, saveT, flushT, hudT, boltT = 22, boltLife, shake, focusT;
+        float time, pickT, dropT, payT, saveT, flushT, hudT, boltT = 22, boltLife, shake, focusT;
         int streak;
         Vector2 focus;
         Vector3 camTarget = new(1, 0, 1);
+        static readonly float[] CarSpeed = { 5.4f, -6.2f };
 
-        double CostMul => Math.Pow(balance.branchCostGrowth, S.branch);
-        double GainMul => Math.Pow(balance.branchGainGrowth, S.branch) * (1 + S.upgrades[2] * .2);
-        float FrontZ => Layout.Front(S.rooms);
+        double CostMul => Math.Pow(balance.branchCostGrowth, S.current);
+        double UpgradeMul => Math.Pow(balance.branchCostGrowth, S.branches.Count - 1);
+        double GainMul => Math.Pow(balance.branchGainGrowth, S.current) * (1 + S.upgrades[2] * .2);
+        float FrontZ => Layout.Front(B.rooms);
 
         void Awake()
         {
             Application.targetFrameRate = 60;
+#if UNITY_EDITOR
+            Application.runInBackground = true;   // editörde başka pencere öndeyken de oyun sürsün
+#endif
             S = SaveData.Load();
             sfx = GetComponent<Sfx>(); sfx.On = S.sound;
-            models = new Models();
+            models = new Models(solid);
             ui = new UiKit(font);
             itemBatch = models.items.Select(m => new InstancedBatch(m, twoSided, 320)).ToArray();
             confettiBatch = models.confetti.Select(m => new InstancedBatch(m, solid, 60)).ToArray();
             coinBatch = new InstancedBatch(models.coin, solid, 320);
+            bagBatch = new InstancedBatch(models.bag, solid, 40);
+            ground = Prop("Zemin", null, false, true).GetComponent<MeshFilter>();
             world = Prop("Dukkan", null).GetComponent<MeshFilter>();
-            for (int i = 0; i < 3; i++)
+            Street("Kaldirim", models.paving, 4.4f, -.02f, 8.3f); Street("Asfalt", models.asphalt, 7, -.16f, 14);
+            Street("Karsi kaldirim", models.paving, 2.6f, -.01f, 18.9f); Street("Cim", models.grass, 20, -.05f, 30);
+            for (int i = 0; i < models.cars.Length; i++)
             {
                 var c = Prop("Araba", models.cars[i]);
-                c.position = new Vector3(i * 14 - 14, 0, i % 2 == 1 ? 14.5f : 11.9f);
+                c.position = new Vector3(i * 13 - 28, -.15f, i % 2 == 1 ? 15.7f : 12.35f);
+                c.rotation = Quaternion.Euler(0, i % 2 == 1 ? 180 : 0, 0);
                 cars.Add(c);
             }
             arrow = Prop("Yon oku", models.arrow, false);
             bolt = Prop("Turbo", models.bolt); bolt.gameObject.SetActive(false);
-            Hero = new Actor(models, models.hero, solid, transform, 1.2f);
+            Hero = new Actor(models.people.hero, solid, transform, 1.2f);
             Hud = new GameObject("Arayuz", typeof(RectTransform)).AddComponent<Hud>();
             Hud.Build(this, ui);
+            double earned = CollectIdle();
             Rebuild();
+            if (earned > 0) Hud.Toast("Sen yokken +" + UiKit.Fmt(earned));
         }
 
-        Transform Prop(string n, Mesh m, bool shadow = true)
+        void Street(string n, Material m, float depth, float y, float z)
+        {
+            var t = Prop(n, Models.Quad(n, Vector3.zero, Vector3.right * 100, Vector3.forward * depth), false, true);
+            t.GetComponent<MeshRenderer>().sharedMaterial = m;
+            t.position = new Vector3(0, y, z);
+        }
+
+        Transform Prop(string n, Mesh m, bool shadow = true, bool receive = false)
         {
             var g = new GameObject(n);
             g.transform.SetParent(transform, false);
             g.AddComponent<MeshFilter>().sharedMesh = m;
             var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = solid;
-            if (!shadow) { r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false; }
+            if (!shadow) { r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = receive; }
             return g.transform;
         }
 
@@ -93,9 +114,10 @@ namespace BaskiKralligi
 
         void BuildWorld()
         {
-            var p = balance.palettes[S.branch % balance.palettes.Length];
-            if (world.sharedMesh) Destroy(world.sharedMesh);
-            world.sharedMesh = models.World(balance, p, S.rooms);
+            var p = balance.palettes[S.current % balance.palettes.Length];
+            if (world.sharedMesh) { Destroy(world.sharedMesh); Destroy(ground.sharedMesh); }
+            ground.sharedMesh = models.Ground(p, B.rooms, B.wing);
+            world.sharedMesh = models.World(balance, p, B.rooms, B.wing);
             cam.backgroundColor = p.ground;
         }
 
@@ -103,7 +125,7 @@ namespace BaskiKralligi
         {
             var p = printers.Find(q => q.room == room && q.col == col);
             if (p == null) printers.Add(p = new Printer(room, col, models, solid, clipped, transform));
-            p.SetLevel(models, S.Level(room, col), balance.materials[room].color, animate);
+            p.SetLevel(models, B.Level(room, col), balance.materials[room].color, animate);
             return p;
         }
 
@@ -111,13 +133,17 @@ namespace BaskiKralligi
         void Rebuild()
         {
             foreach (var p in printers) p.Destroy();
-            printers.Clear(); bag.Clear();
+            printers.Clear(); bag.Clear(); flying.Clear();
             foreach (var c in counter) c.Clear();
-            ClearPeople();
+            foreach (var p in pads) p.Destroy();
+            pads.Clear();
+            focusT = 0; income = incomeT = 0;
+            ClearPeople(); ClearTills();
             BuildWorld();
-            for (int k = 0; k < S.rooms; k++)
-                for (int i = 0; i < SaveData.Columns; i++)
-                    if (S.Level(k, i) > 0) SetupPrinter(k, i, false);
+            for (int k = 0; k < B.rooms; k++)
+                for (int i = 0; i < BranchData.Columns; i++)
+                    if (B.Level(k, i) > 0) SetupPrinter(k, i, false);
+            for (int i = 0; i < B.tills.Count; i++) SetupTill(i, false);
             for (int i = 0; i < 5; i++) printers[0].tray.Add(MakeItem(printers[0], 1));
             Hero.pos = new Vector3(2.3f, 0, -2.4f); Hero.yaw = Mathf.PI;
             SpawnPeople();
@@ -133,17 +159,50 @@ namespace BaskiKralligi
             S.Write(true);
         }
 
+        /* ---------- ŞUBELER ---------- */
+
         void NewBranch()
         {
-            S = new SaveData { branch = S.branch + 1, upgrades = S.upgrades, sound = S.sound, step = S.step, sold = 6 };
-            Rebuild();
-            Celebrate(0, 0, (S.branch + 1) + ". şube! Kazanç ×" + Math.Pow(balance.branchGainGrowth, S.branch));
+            S.branches.Add(new BranchData());
+            Travel(S.branches.Count - 1, true);
+            Celebrate(0, 0, S.branches.Count + ". şube! Kazanç ×" + Math.Pow(balance.branchGainGrowth, S.current));
+        }
+
+        /// <summary>Çalışanı ve kasiyeri olan şube sen yokken yarı hızda kazanır (en çok 2 saat).</summary>
+        double CollectIdle()
+        {
+            if (B.last <= 0 || !B.RunsAlone) return 0;
+            double seconds = Math.Max(0, Math.Min(balance.idleMaxHours * 3600, (SaveData.Now - B.last) / 1000.0));
+            double a = Math.Floor(seconds * B.rate * balance.idleShare);
+            if (a < 1) return 0;
+            B.coins += a;
+            return a;
+        }
+
+        /// <summary>Başka bir şubeye geçer.</summary>
+        public void Travel(int to, bool quiet = false)
+        {
+            if (to == S.current || to < 0 || to >= S.branches.Count) return;
+            S.Write(false);
+            S.current = to;
+            double earned = CollectIdle();
+            Hud.Fade();
+            Rebuild(); S.Write(true);
+            if (!quiet) Hud.Toast(to + 1 + ". şube" + (earned > 0 ? " +" + UiKit.Fmt(earned) : ""));
+        }
+
+        /// <summary>Mağazayı yana genişletir: 1 sağ, 2 sol.</summary>
+        void Grow(int side)
+        {
+            B.wing = side;
+            BuildWorld(); NewCandidate();
+            Celebrate(side == 1 ? 9 : -9, -1, "Mağaza büyüdü!");
         }
 
         Item MakeItem(Printer p, float y) => new()
         {
             mat = p.room, pos = new Vector3(p.x, y, p.z),
-            value = balance.materials[p.room].price * (1 + (S.Level(p.room, p.col) - 1) * .25)
+            value = balance.materials[p.room].price * (1 + (B.Level(p.room, p.col) - 1) * .25)
         };
 
         /* ---------- PEDLER ---------- */
@@ -156,45 +215,76 @@ namespace BaskiKralligi
                 want.Add(id);
                 if (pads.Any(p => p.id == id)) return;
                 cost = Math.Max(1, Math.Round(cost * CostMul));
-                pads.Add(new Pad(ui, transform, id, x, z, label, goal, cost, Math.Max(0, Math.Min(S.Paid(id), cost - 1)), size, act));
+                pads.Add(new Pad(ui, transform, id, x, z, label, goal, cost, Math.Max(0, Math.Min(B.Paid(id), cost - 1)), size, act));
             }
 
-            int owned = S.printers.Count(l => l > 0);
-            for (int room = 0; room < S.rooms; room++)
+            int owned = B.Owned, open = Layout.ColumnsOpen(B.wing);
+            for (int room = 0; room < B.rooms; room++)
             {
-                int k = room;
+                int k = room, next = 0;
                 var m = balance.materials[k];
-                int next = S.Level(k, 0) == 0 ? 0 : S.Level(k, 2) == 0 ? 2 : -1;
-                if (next >= 0)
-                    Want("p" + k + next, Layout.PrinterX(next), Layout.PrinterZ(k), "Yeni\nyazıcı", "Yeni yazıcı", m.baseCost * (next == 0 ? balance.secondPrinterMul : balance.thirdPrinterMul), () =>
+                while (next < open && B.Level(k, next) > 0) next++;
+                if (next < open)
+                    Want("p" + k + next, Layout.PrinterX(next), Layout.PrinterZ(k), "Yeni\nyazıcı", "Yeni yazıcı", m.baseCost * balance.printerCostMul[next], () =>
                     {
-                        S.SetLevel(k, next, 1); SetupPrinter(k, next, true);
+                        B.SetLevel(k, next, 1); SetupPrinter(k, next, true);
                         Celebrate(Layout.PrinterX(next), Layout.PrinterZ(k), "Yeni yazıcı!");
                     }, 2.1f);
                 if (owned <= 1) continue;
-                for (int col = 0; col < SaveData.Columns; col++)
+                for (int col = 0; col < BranchData.Columns; col++)
                 {
-                    int i = col, l = S.Level(k, i);
+                    int i = col, l = B.Level(k, i);
                     if (l == 0 || l >= balance.maxLevel) continue;
                     Want("u" + k + i + l, Layout.PrinterX(i), Layout.PrinterZ(k) - 2.95f, "Seviye\n" + (l + 1), m.name + " yazıcı, seviye " + (l + 1), m.baseCost * balance.levelCostBase * balance.levelCostMul[l], () =>
                     {
-                        S.SetLevel(k, i, l + 1); SetupPrinter(k, i, true);
+                        B.SetLevel(k, i, l + 1); SetupPrinter(k, i, true);
                         Celebrate(Layout.PrinterX(i), Layout.PrinterZ(k), l + 1 == balance.maxLevel ? "En üst seviye!" : l + 1 == 3 || l + 1 == 5 ? "Daha çok baskı!" : "Hızlandı!");
                     }, 1.35f);
                 }
             }
-            int r = S.rooms;
-            if (r < SaveData.Rooms && S.OwnedIn(r - 1) > 1)
+
+            for (int n = 0; n < B.tills.Count; n++)
+            {
+                int i = n; var t = B.tills[i];
+                float x = Layout.TillX(i) + .35f;
+                if (!t.cashier)
+                {
+                    if (S.sold > 2)
+                        Want("c" + i, x, 2.75f, "Kasiyer\nal", "Kasiyer", balance.cashierCost[i], () =>
+                        {
+                            t.cashier = true; SetupTill(i, false);
+                            Celebrate(x, 4, "Kasiyer işe başladı!");
+                        }, 1.5f);
+                }
+                else if (t.lv < balance.maxLevel && owned > 2)
+                    Want("k" + i + t.lv, x, 2.75f, "Hızlı\nkasa " + (t.lv + 1), "Kasa, seviye " + (t.lv + 1), balance.tillLevelCost[i] * balance.levelCostMul[t.lv], () =>
+                    {
+                        t.lv++; SetupTill(i, true);
+                        Celebrate(x, 5, "Kasa hızlandı!");
+                    }, 1.35f);
+            }
+            int nt = B.tills.Count;
+            if (nt < Layout.MaxTills && B.wing > 0)
+                Want("t" + nt, Layout.TillX(nt), 4.3f, "Yeni\nkasa", "Yeni kasa", balance.tillCost[nt], () =>
+                {
+                    B.tills.Add(new TillData()); SetupTill(nt, true);
+                    Celebrate(Layout.TillX(nt), 5, "Yeni kasa açıldı!");
+                }, 2);
+            if (B.wing == 0 && owned > 2) Want("g1", 6.05f, -2.9f, "Yana\nbüyüt", "Mağazayı sağa büyüt", balance.wingCost[1], () => Grow(1), 1.6f);
+            if (B.wing == 1 && B.rooms > 2) Want("g2", -6.05f, -2.9f, "Yana\nbüyüt", "Mağazayı sola büyüt", balance.wingCost[2], () => Grow(2), 1.6f);
+
+            int r = B.rooms;
+            if (r < BranchData.Rooms && B.OwnedIn(r - 1) > 1)
                 Want("r" + r, 0, FrontZ - 1.5f, balance.materials[r].name + "\nodası", balance.materials[r].name + " odası", balance.roomCost[r], () =>
                 {
-                    S.rooms++; S.SetLevel(r, 1, 1);
+                    B.rooms++; B.SetLevel(r, 1, 1);
                     BuildWorld(); SetupPrinter(r, 1, true);
                     Celebrate(0, Layout.PrinterZ(r), balance.materials[r].name + " açıldı!");
                 }, 2.2f);
-            if (r == SaveData.Rooms && S.OwnedIn(r - 1) > 1)
+            if (r == BranchData.Rooms && B.OwnedIn(r - 1) > 1)
                 Want("branch", 0, FrontZ - 1.5f, "Yeni\nşube", "Yeni şube", balance.branchCost, NewBranch, 2.2f);
-            if (S.workers < balance.maxWorkers && S.sold > 5)
-                Want("w" + S.workers, -5.5f, 3.2f, S.workers == CashierIndex ? "Kasiyer\nal" : "İşçi\nal", S.workers == CashierIndex ? "Kasiyer" : "Yeni işçi", balance.WorkerCost(S.workers), Hire, 1.7f);
+            if (B.workers < MaxWorkers && S.sold > 5)
+                Want("w" + B.workers, -5.5f, 3.2f, "İşçi\nal", "Yeni işçi", balance.WorkerCost(B.workers), Hire, 1.7f);
 
             for (int i = pads.Count - 1; i >= 0; i--)
                 if (!want.Contains(pads[i].id)) { pads[i].Destroy(); pads.RemoveAt(i); }
@@ -205,7 +295,7 @@ namespace BaskiKralligi
         {
             Pad best = null, up = null;
             foreach (var p in pads)
-                if (p.id[0] == 'u') { if (up == null || p.cost < up.cost) up = p; }
+                if (p.id[0] == 'u' || p.id[0] == 'k') { if (up == null || p.cost < up.cost) up = p; }
                 else if (best == null || p.cost - p.paid < best.cost - best.paid) best = p;
             return best ?? up;
         }
@@ -218,9 +308,9 @@ namespace BaskiKralligi
                 p.pop = Mathf.Min(1, p.pop + dt * 4);
                 bool on = Hero.Near(p.x, p.z, p.size * .58f);
                 p.Scale((p.pop < 1 ? p.pop * 1.15f : 1) * (on ? 1.08f : 1));
-                if (!on || moving || S.coins < 1) continue;
-                double amt = Math.Min(Math.Min(S.coins, p.cost - p.paid), Math.Max(p.cost * dt / .9, 8 * dt));
-                S.coins -= amt; p.paid += amt; S.SetPaid(p.id, p.paid);
+                if (!on || moving || B.coins < 1) continue;
+                double amt = Math.Min(Math.Min(B.coins, p.cost - p.paid), Math.Max(p.cost * dt / .9, 8 * dt));
+                B.coins -= amt; p.paid += amt; B.SetPaid(p.id, p.paid);
                 if (payT <= 0)
                 {
                     payT = .05f;
@@ -229,8 +319,8 @@ namespace BaskiKralligi
                     sfx.Blip(500 + (float)(p.paid / p.cost) * 700, .05f, Wave.Sine, .08f);
                 }
                 if (p.paid < p.cost - .01) continue;
-                S.coins = Math.Max(0, Math.Round(S.coins));
-                S.ClearPaid(p.id);
+                B.coins = Math.Max(0, Math.Round(B.coins));
+                B.ClearPaid(p.id);
                 if (S.step < 4) S.step = 4;
                 p.Destroy(); pads.Remove(p);
                 p.act();
@@ -242,14 +332,14 @@ namespace BaskiKralligi
         /* ---------- YÜKSELTMELER VE AYARLAR ---------- */
 
         public bool UpgradeMaxed(int i) => S.upgrades[i] >= balance.upgrades[i].max;
-        public double UpgradeCost(int i) => Math.Round(balance.upgrades[i].cost * Math.Pow(balance.upgrades[i].growth, S.upgrades[i]) * CostMul);
+        public double UpgradeCost(int i) => Math.Round(balance.upgrades[i].cost * Math.Pow(balance.upgrades[i].growth, S.upgrades[i]) * UpgradeMul);
         public string UpgradeInfo(int i) => i == 0 ? balance.Carry(S.upgrades[0]) + " parça" : "+%" + S.upgrades[i] * (i == 1 ? 9 : 20);
 
         public void BuyUpgrade(int i)
         {
             double c = UpgradeCost(i);
-            if (UpgradeMaxed(i) || S.coins < c) { sfx.Blip(160, .12f, Wave.Square, .06f); return; }
-            S.coins -= c; S.upgrades[i]++;
+            if (UpgradeMaxed(i) || B.coins < c) { sfx.Blip(160, .12f, Wave.Square, .06f); return; }
+            B.coins -= c; S.upgrades[i]++;
             sfx.Blip(520, .2f, Wave.Triangle, .16f, 1040);
             Hud.Plus(balance.upgrades[i].name + " +", Hero.pos + Vector3.up * 2.2f);
             Hud.Refresh(); S.Write(true);
@@ -285,7 +375,7 @@ namespace BaskiKralligi
             for (int i = 0; i < items.Count; i++)
             {
                 float side = (i % 2 - .5f) * (items.Count > 1 ? .44f : 0) + Mathf.Sin(a.phase) * .012f * (i >> 1);
-                Show(items[i], a.pos.x + s * .56f + c * side, a.pos.y + .82f + (i >> 1) * .44f, a.pos.z + c * .56f - s * side, dt, .82f, a.yaw);
+                Show(items[i], a.pos.x + s * .56f + c * side, a.pos.y + .98f + (i >> 1) * .44f, a.pos.z + c * .56f - s * side, dt, .82f, a.yaw);
             }
         }
 
@@ -324,7 +414,7 @@ namespace BaskiKralligi
             MoveCamera(Paused ? 0 : dt);
             foreach (var b in itemBatch) b.Draw();
             foreach (var b in confettiBatch) b.Draw();
-            coinBatch.Draw();
+            coinBatch.Draw(); bagBatch.Draw();
         }
 
         Vector2 ReadInput()
@@ -348,13 +438,13 @@ namespace BaskiKralligi
             float turbo = Turbo > 0 ? 2 : 1;
             foreach (var b in itemBatch) b.Clear();
             foreach (var b in confettiBatch) b.Clear();
-            coinBatch.Clear();
+            coinBatch.Clear(); bagBatch.Clear();
 
             for (int i = 0; i < cars.Count; i++)
             {
-                float v = i % 2 == 1 ? -5 - i : 4 + i;
+                float v = CarSpeed[i % 2];
                 var p = cars[i].position; p.x += v * dt;
-                if (Mathf.Abs(p.x) > 30) p.x = -30 * Mathf.Sign(v);
+                if (p.x * Mathf.Sign(v) > 38) p.x = -38 * Mathf.Sign(v);
                 cars[i].position = p;
             }
 
@@ -362,7 +452,7 @@ namespace BaskiKralligi
             UpdatePrinters(dt, turbo);
             PickAndDrop(dt);
             UpdateCustomers(dt);
-            UpdateCash(dt);
+            UpdateTills(dt, moving);
             UpdateWorkers(dt);
             PayPads(dt, moving);
             UpdateTurbo(dt);
@@ -387,8 +477,9 @@ namespace BaskiKralligi
             ref var pos = ref Hero.pos;
             foreach (var p in printers) Block(ref pos, r, p.x - 1.05f, p.x + 1.05f, p.z - 1.9f, p.z + .9f);
             Block(ref pos, r, -3.75f, 3.75f, 4.85f, 6.2f);
+            foreach (var t in tills) { Block(ref pos, r, t.x - 1.45f, t.x + 1.45f, 4.98f, 6.1f); Block(ref pos, r, t.x - 1.6f, t.x - .52f, 4.12f, 5.1f); }
             bool frontPad = pads.Any(p => p.id[0] == 'r' || p.id == "branch");
-            pos.x = Mathf.Clamp(pos.x, -Layout.HalfWidth + .45f, Layout.HalfWidth - .45f);
+            pos.x = Mathf.Clamp(pos.x, Layout.Left(B.wing) + .45f, Layout.Right(B.wing) - .45f);
             pos.z = Mathf.Clamp(pos.z, FrontZ - (frontPad ? 2.4f : -.4f), 5.8f);
             if (pos.z < FrontZ + .2f) pos.x = Mathf.Clamp(pos.x, -2.6f, 2.6f);
         }
@@ -406,7 +497,7 @@ namespace BaskiKralligi
         {
             foreach (var p in printers)
             {
-                int lv = S.Level(p.room, p.col), cap = balance.trayCapacity;
+                int lv = B.Level(p.room, p.col), cap = balance.trayCapacity;
                 bool full = p.tray.Count >= cap;
                 if (!full) p.progress += dt * turbo / (balance.materials[p.room].printTime * Mathf.Pow(.84f, lv - 1));
                 if (p.progress >= 1)
@@ -452,28 +543,13 @@ namespace BaskiKralligi
             ShowCarried(Hero, bag, dt);
         }
 
-        void UpdateCash(float dt)
-        {
-            int n = Mathf.Min(72, Mathf.CeilToInt((float)Math.Sqrt(S.pile / GainMul) * 2.2f));
-            for (int i = 0; i < n; i++) coinBatch.Put(Layout.CashX - .55f + i % 3 * .55f, .06f + i / 9 * .09f, Layout.CashZ - .55f + i / 3 % 3 * .55f);
-            bool grab = Hero.Near(Layout.CashX, Layout.CashZ - .2f, 1.7f);
-            if (S.pile <= 0 || !(grab || (HasCashier && (cashT -= dt) <= 0))) return;
-            double a = S.pile;
-            S.coins += a; S.pile = 0; cashT = 1.5f;
-            for (int i = 0; i < Mathf.Min(24, 4 + n); i++)
-                flying.Add(new FlyCoin { from = new Vector3(Layout.CashX + Random.Range(-.6f, .6f), .4f, Layout.CashZ + Random.Range(-.6f, .6f)), toHero = true, t = i * -.018f });
-            if (grab) { Hud.Plus("+" + UiKit.Fmt(a), Hero.pos + Vector3.up * 2.4f); sfx.Cash(); }
-            if (S.step == 2) S.step = 3;
-            Hud.Refresh();
-        }
-
         void UpdateTurbo(float dt)
         {
             boltT -= dt;
             if (!bolt.gameObject.activeSelf)
             {
                 if (boltT > 0 || !Hud.Stick.Touched) return;
-                bolt.position = new Vector3(Random.value < .5f ? -Layout.Aisle : Layout.Aisle, .1f, Random.Range(Layout.PrinterZ(S.rooms - 1) - 2, 3f));
+                bolt.position = new Vector3(Random.value < .5f ? -2.15f : 2.15f, .1f, Random.Range(Layout.PrinterZ(B.rooms - 1) - 2, 3f));
                 bolt.gameObject.SetActive(true); boltLife = 14;
             }
             bolt.Rotate(0, dt * 172, 0, Space.World);
@@ -485,15 +561,20 @@ namespace BaskiKralligi
         void UpdateArrow()
         {
             Vector3? a = null;   // x, yükseklik, z
-            var cash = new Vector3(Layout.CashX, .9f, Layout.CashZ);
-            if (S.step == 0) a = new Vector3(printers[0].x, 2, printers[0].z - 1.4f);
+            var tray = new Vector3(printers[0].x, 2, printers[0].z - 1.4f);
+            Vector3 Cash(Till t) => new(t.x + .25f, .6f, 4.1f);
+            if (S.step == 0) a = tray;
             else if (S.step == 1) a = new Vector3(0, 1.4f, 4.6f);
-            else if (S.step == 2) { if (S.pile > 0) a = cash; }
+            else if (S.step == 2) a = QueueAt(0) > 0 || B.tills[0].pile > 0 ? Cash(tills[0]) : tray;
             else
             {
                 var p = GoalPad();
-                if (p != null && S.coins >= p.cost - p.paid) a = new Vector3(p.x, .5f, p.z);
-                else if (p != null && S.pile > 0 && !HasCashier && S.coins + S.pile >= p.cost - p.paid) a = cash;
+                if (p != null && B.coins >= p.cost - p.paid) a = new Vector3(p.x, .5f, p.z);
+                else
+                {
+                    var t = tills.Find(q => q.cashier == null && (QueueAt(q.index) > 1 || B.tills[q.index].pile > 0));
+                    if (t != null) a = Cash(t);
+                }
             }
             arrow.gameObject.SetActive(a.HasValue);
             if (a.HasValue) arrow.SetPositionAndRotation(a.Value + Vector3.up * (.3f + Mathf.Abs(Mathf.Sin(time * 5)) * .4f), cam.transform.rotation);
@@ -507,7 +588,7 @@ namespace BaskiKralligi
             camTarget.x += (x - camTarget.x) * k; camTarget.z += (z - camTarget.z) * k;
             shake = Mathf.Max(0, shake - dt);
             // ekran ne kadar darsa kamera o kadar uzaklaşır: telefon ve tablette aynı genişlik görünür
-            float dist = Mathf.Clamp(5.6f / (Mathf.Tan(cam.fieldOfView * Mathf.PI / 360) * cam.aspect), 23, 32);
+            float dist = Mathf.Clamp(5.3f / (Mathf.Tan(cam.fieldOfView * Mathf.PI / 360) * cam.aspect), 19, 32);
             var look = camTarget + Vector3.right * (Mathf.Sin(time * 70) * shake * .35f);
             cam.transform.position = look + new Vector3(0, dist * .8f, -dist * .6f);
             cam.transform.LookAt(look);
