@@ -9,36 +9,34 @@ namespace BaskiKralligi
 
         class Worker
         {
-            public Actor a; public bool cashier; public Job st; public Printer target; public float t;
+            public Actor a; public Job st; public Printer target; public float t;
             public readonly List<Item> bag = new();
             public readonly Queue<Vector2> path = new();
         }
 
-        const int CashierIndex = 2;   // üçüncü işçi kasiyerdir
         readonly List<Worker> workers = new();
         Worker candidate;             // pedin yanında bekleyen aday
-        bool HasCashier => S.workers > CashierIndex;
+        int MaxWorkers => balance.maxWorkers + B.wing * balance.workersPerWing;
 
         Worker NewWorker(int n, Vector3 pos) => new()
         {
-            cashier = n == CashierIndex,
-            a = new Actor(models, n == CashierIndex ? models.cashier : models.helper, solid, transform) { pos = pos }
+            a = new Actor(models.people.helpers[n % models.people.helpers.Length], solid, transform) { pos = pos, yaw = Mathf.PI }
         };
 
         void NewCandidate()
         {
-            if (candidate != null || S.workers >= balance.maxWorkers) return;
-            candidate = NewWorker(S.workers, new Vector3(-15, 0, StreetZ));
-            candidate.path.Enqueue(new Vector2(-5.5f, 8.2f));
+            if (candidate != null || B.workers >= MaxWorkers) return;
+            candidate = NewWorker(B.workers, new Vector3(-17, 0, 9.3f));
+            candidate.path.Enqueue(new Vector2(-5.5f, 9.3f));
             candidate.path.Enqueue(new Vector2(-5.5f, 4.7f));
         }
 
         void Hire()
         {
-            var w = candidate ?? NewWorker(S.workers, new Vector3(-5.5f, 0, 4.7f));
+            var w = candidate ?? NewWorker(B.workers, new Vector3(-5.5f, 0, 4.7f));
             candidate = null; w.path.Clear();
-            workers.Add(w); S.workers++;
-            Celebrate(-5.5f, 3.5f, w.cashier ? "Kasiyer işe başladı!" : "İşçi işe başladı!");
+            workers.Add(w); B.workers++;
+            Celebrate(-5.5f, 3.5f, "İşçi işe başladı!");
             NewCandidate();
         }
 
@@ -53,22 +51,25 @@ namespace BaskiKralligi
 
         void SpawnPeople()
         {
-            for (int n = 0; n < S.workers; n++) workers.Add(NewWorker(n, new Vector3(Random.Range(-2f, 2f), 0, 3.6f)));
+            for (int n = 0; n < B.workers; n++) workers.Add(NewWorker(n, new Vector3(Random.Range(-2f, 2f), 0, 3.4f)));
             for (int i = 0; i < 4; i++) Spawn(i);
             NewCandidate();
         }
 
-        /// <summary>Yazıcıların arasındaki koridordan geçen yol.</summary>
+        /// <summary>Yazıcıların arasındaki koridorlardan geçen yol.</summary>
         static void Route(Worker w, float x, float z)
         {
+            static float Lane(float v) => v > 2 ? 3.3f : v;   // tezgâhın önündeki geçiş çizgisi
             var p = w.a.pos;
+            float from = Lane(p.z), to = Lane(z);
             w.path.Clear();
-            if (Mathf.Abs(p.z - z) >= 1)
+            w.path.Enqueue(new Vector2(p.x, from));
+            if (Mathf.Abs(from - to) >= 1)
             {
-                float side = Mathf.Abs(p.x) < .3f ? (x != 0 ? x : Random.Range(-1f, 1f)) : p.x, aisle = side < 0 ? -Layout.Aisle : Layout.Aisle;
-                w.path.Enqueue(new Vector2(aisle, p.z)); w.path.Enqueue(new Vector2(aisle, z));
+                float far = Mathf.Abs(p.x) > Mathf.Abs(x) ? p.x : x, aisle = Layout.Aisle(Mathf.Abs(far) < 1 ? Random.Range(-1f, 1f) : far);
+                w.path.Enqueue(new Vector2(aisle, from)); w.path.Enqueue(new Vector2(aisle, to));
             }
-            w.path.Enqueue(new Vector2(x, z));
+            w.path.Enqueue(new Vector2(x, to)); w.path.Enqueue(new Vector2(x, z));
         }
 
         void UpdateWorkers(float dt)
@@ -87,13 +88,6 @@ namespace BaskiKralligi
             foreach (var w in workers)
             {
                 bool moving = false;
-                if (w.cashier)
-                {
-                    moving = !w.a.Go(new Vector2(6.1f, 5.7f), 4, dt);
-                    if (!moving) w.a.Face(-.4f, -1, dt);
-                    w.a.Animate(moving, dt, false);
-                    continue;
-                }
                 if (w.path.Count > 0) { moving = true; if (w.a.Go(w.path.Peek(), speed, dt)) w.path.Dequeue(); }
                 else { w.t -= dt; Work(w, cap, dt); }
                 w.a.Animate(moving, dt, w.bag.Count > 0);

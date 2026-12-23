@@ -52,8 +52,14 @@ MonoBehaviour:
   - 2200
   - 16000
   branchCost: 150000
-  secondPrinterMul: 1
-  thirdPrinterMul: 2.6
+  printerCostMul:
+  - 1
+  - 1
+  - 2.6
+  - 4
+  - 5.5
+  - 7
+  - 9
   levelCostMul:
   - 0
   - 1
@@ -65,8 +71,30 @@ MonoBehaviour:
   workerGrowth: 2
   branchCostGrowth: 1.9
   branchGainGrowth: 2
+  wingCost:
+  - 0
+  - 480
+  - 7000
+  saleMultiplier: 2
+  tillCost:
+  - 0
+  - 320
+  - 6000
+  cashierCost:
+  - 45
+  - 380
+  - 5200
+  tillLevelCost:
+  - 70
+  - 380
+  - 3800
+  scanTime: 0.3
+  scanTimePerLevel: 0.78
+  idleShare: 0.5
+  idleMaxHours: 2
   maxLevel: 5
   maxWorkers: 10
+  workersPerWing: 2
   trayCapacity: 9
   counterCapacity: 16
   baseCarry: 5

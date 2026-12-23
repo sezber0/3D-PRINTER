@@ -8,12 +8,13 @@ namespace BaskiKralligi
 {
     public partial class Game
     {
-        enum Mood { Queue, Come, Buy, Leave }
+        enum Mood { Queue, Come, Buy, Pay, Leave }
 
         class Customer
         {
             public Actor a; public Bubble bubble; public Mood st; public bool vip;
-            public int mat, need, slot, legIndex; public float t, wait; public double sum;
+            public int mat, need, slot, leg, scanned; public float t, wait; public double sum;
+            public Till till; public bool ready;   // hangi kasada, bandın başında mı
             public readonly List<Item> got = new();
         }
 
@@ -21,22 +22,23 @@ namespace BaskiKralligi
         readonly Stack<Customer> pool = new();   // ayrılan müşteriler yeniden kullanılır
         bool[] taken = new bool[16];
         float spawnT;
+        int nextLook;
 
-        int Slots => S.rooms + 2;
+        int Slots => Math.Min(7, B.rooms + 2 + B.wing);
         float SlotX(int i) => (i - (Slots - 1) / 2f) * (6.6f / Slots);
-        const float WindowZ = 6.75f, StreetZ = 8.4f;
 
         void Spawn(int pre)
         {
-            var c = pool.Count > 0 ? pool.Pop() : new Customer { a = new Actor(models, models.shoppers[0], solid, transform), bubble = new Bubble(ui, transform) };
-            c.vip = S.sold > 20 && Random.value < balance.vipChance;
-            c.a.SetLook(c.vip ? models.vip : models.shoppers[Random.Range(0, models.shoppers.Count)]);
-            c.a.pos = new Vector3(pre >= 0 ? 4 + pre * 2 : Random.Range(15f, 18f), 0, StreetZ);
-            c.a.yaw = -Mathf.PI / 2;
+            bool vip = S.sold > 20 && Random.value < balance.vipChance;
+            var look = vip ? models.people.vip : models.people.shoppers[nextLook++ % models.people.shoppers.Count];
+            var c = pool.Count > 0 ? pool.Pop() : new Customer { a = new Actor(look, solid, transform), bubble = new Bubble(ui, transform) };
+            c.vip = vip; c.a.SetLook(look);
+            c.a.pos = new Vector3(pre >= 0 ? -4 - pre * 2 : Random.Range(-20f, -17f), 0, Layout.StreetZ);
+            c.a.yaw = Mathf.PI / 2;
             c.a.root.gameObject.SetActive(true); c.bubble.Show(false);
             c.mat = printers[Random.Range(0, printers.Count)].room;
-            c.need = 1 + Random.Range(0, S.sold < 8 ? 2 : 2 + S.rooms);
-            c.st = Mood.Queue; c.slot = -1; c.t = c.wait = 0; c.sum = 0; c.legIndex = 0; c.got.Clear();
+            c.need = 1 + Random.Range(0, S.sold < 8 ? 2 : 2 + B.rooms + B.wing);
+            c.st = Mood.Queue; c.slot = -1; c.t = c.wait = 0; c.sum = 0; c.leg = c.scanned = 0; c.till = null; c.ready = false; c.got.Clear();
             customers.Add(c);
         }
 
@@ -58,9 +60,9 @@ namespace BaskiKralligi
         void UpdateCustomers(float dt)
         {
             spawnT -= dt;
-            if (spawnT <= 0 && customers.Count(c => c.st != Mood.Leave) < Slots + 4) { Spawn(-1); spawnT = .35f; }
+            if (spawnT <= 0 && customers.Count(c => c.st != Mood.Leave && c.st != Mood.Pay) < Slots + 4) { Spawn(-1); spawnT = .35f; }
             Array.Clear(taken, 0, taken.Length);
-            foreach (var c in customers) if (c.slot >= 0 && c.st != Mood.Leave) taken[c.slot] = true;
+            foreach (var c in customers) if (c.st == Mood.Come || c.st == Mood.Buy) taken[c.slot] = true;
 
             int q = 0;
             for (int n = 0; n < customers.Count; n++)
@@ -78,32 +80,34 @@ namespace BaskiKralligi
                     }
                     else
                     {
-                        walking = !a.Go(new Vector2(4.7f + q * 1.15f, StreetZ), 5.5f, dt);
-                        if (!walking) a.Face(-1, 0, dt);
+                        walking = !a.Go(new Vector2(-4.9f - q * 1.1f, Layout.StreetZ), 4.6f, dt);
+                        if (!walking) a.Face(1, -.25f, dt);
                         q++;
                     }
                 }
-                if (c.st == Mood.Come) { if (a.Go(new Vector2(SlotX(c.slot), WindowZ), 5.5f, dt)) { c.st = Mood.Buy; c.t = .1f; c.wait = 0; } }
+                if (c.st == Mood.Come) { if (a.Go(new Vector2(SlotX(c.slot), Layout.WindowZ), 5, dt)) { c.st = Mood.Buy; c.t = .1f; c.wait = 0; } }
                 else if (c.st == Mood.Buy) walking = Shop(c, dt);
+                else if (c.st == Mood.Pay) walking = WaitAtTill(c, dt);
                 else if (c.st == Mood.Leave)
                 {
                     c.t -= dt;
-                    if (c.t > 0) { walking = false; a.pos.y = Mathf.Sin(c.t / .25f * Mathf.PI) * .4f; }
+                    if (c.t > 0) { walking = false; a.Face(1, -1, dt); }
                     else
                     {
-                        a.pos.y = 0;
-                        if (a.Go(c.legIndex == 0 ? new Vector2(a.pos.x, StreetZ) : new Vector2(-19, StreetZ), 5, dt)) c.legIndex++;
-                        gone = c.legIndex > 1;
+                        var to = c.leg == 0 ? new Vector2(c.till.x + 1.15f, 6.8f) : new Vector2(c.leg == 1 ? c.till.x + 1.9f : 26, 9.7f);
+                        if (a.Go(to, 4.6f, dt)) c.leg++;
+                        gone = c.leg > 2;
                     }
+                    bagBatch.Put(a.pos.x + Mathf.Cos(a.yaw) * .3f, .52f, a.pos.z - Mathf.Sin(a.yaw) * .3f, .85f, a.yaw);   // elinde poşetle gider
                 }
                 a.Animate(walking, dt, c.got.Count > 0);
                 ShowCarried(a, c.got, dt);
-                bool ask = c.st == Mood.Buy || c.st == Mood.Come;
+                bool ask = (c.st == Mood.Buy || c.st == Mood.Come) && c.got.Count < c.need;
                 c.bubble.Show(ask);
                 if (ask)
                 {
-                    c.bubble.Set(c.need - c.got.Count, c.vip, new Vector3(a.pos.x, 2.45f, a.pos.z), cam.transform.rotation);
-                    itemBatch[c.mat].Put(a.pos.x - .27f, 2.62f, a.pos.z - .5f, .72f, .5f);
+                    c.bubble.Set(c.need - c.got.Count, c.vip, new Vector3(a.pos.x, 2.75f, a.pos.z), cam.transform.rotation);
+                    itemBatch[c.mat].Put(a.pos.x - .27f, 2.92f, a.pos.z - .5f, .72f, .5f);
                 }
                 if (gone) { Recycle(c); customers.RemoveAt(n--); }
             }
@@ -112,7 +116,7 @@ namespace BaskiKralligi
         bool Shop(Customer c, float dt)
         {
             var a = c.a;
-            bool walking = !a.Go(new Vector2(SlotX(c.slot), WindowZ), 5, dt);
+            bool walking = !a.Go(new Vector2(SlotX(c.slot), Layout.WindowZ), 5, dt);
             if (!walking) a.Face(0, -1, dt);
             c.t -= dt; c.wait += dt;
             var shelf = counter[c.mat];
@@ -121,17 +125,8 @@ namespace BaskiKralligi
             else if (c.wait > 8) c.need = c.got.Count;
             shelf = counter[c.mat];
             if (c.t > 0 || (shelf.Count == 0 && c.got.Count < c.need)) return walking;
-            if (c.got.Count < c.need) { var it = TakeLast(shelf); c.sum += it.value; c.got.Add(it); c.t = .13f; }
-            if (c.got.Count < c.need) return walking;
-
-            S.pile += Math.Round(c.sum * GainMul * (c.vip ? balance.vipMultiplier : 1));
-            S.sold += c.need;
-            for (int i = 0; i < Mathf.Min(8, 3 + c.need); i++)
-                flying.Add(new FlyCoin { from = a.pos + Vector3.up * 1.4f, to = new Vector3(Layout.CashX + Random.Range(-.5f, .5f), .3f, Layout.CashZ + Random.Range(-.5f, .5f)), t = i * -.05f });
-            sfx.Blip(880, .12f, Wave.Sine, .1f, 1320);
-            if (c.vip) { Hud.Toast("VIP müşteri! ×" + balance.vipMultiplier); sfx.Fanfare(); }
-            c.st = Mood.Leave; c.t = .25f;
-            if (S.sold > 5 && !pads.Any(p => p.id[0] == 'w')) SyncPads();
+            if (c.got.Count < c.need) { c.got.Add(TakeLast(shelf)); c.t = .13f; }
+            if (c.got.Count >= c.need && c.need > 0) JoinTill(c);
             return walking;
         }
     }

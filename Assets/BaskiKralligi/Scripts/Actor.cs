@@ -13,58 +13,81 @@ namespace BaskiKralligi
         public Item Hand() { from = pos; t = 0; return this; }
     }
 
-    /// <summary>Yürüyen bir karakter: oyuncu, işçi ya da müşteri.</summary>
+    /// <summary>Yürüyen, kemikli bir insan: oyuncu, işçi, kasiyer ya da müşteri.</summary>
     public sealed class Actor
     {
         public Vector3 pos;
         public float yaw, phase;
         public readonly Transform root;
-        readonly Transform body, legL, legR, armL, armR;
-        readonly MeshFilter bodyF, armLF, armRF;
+        readonly Transform[] bones = new Transform[People.Joints.Length];
+        readonly SkinnedMeshRenderer skin;
+        readonly float size;
+        float stride;   // 0 duruyor, 1 yürüyor: hareketler arasında yumuşak geçiş
 
-        public Actor(Models models, Look look, Material mat, Transform parent, float scale = 1.05f)
+        public Actor(Mesh look, Material mat, Transform parent, float size = 1.12f)
         {
+            this.size = size;
             root = new GameObject("Karakter").transform;
             root.SetParent(parent, false);
-            root.localScale = Vector3.one * scale;
-            body = Part(look.body, mat, 0, 0, out bodyF);
-            legL = Part(models.leg, mat, -.13f, .44f, out _);
-            legR = Part(models.leg, mat, .13f, .44f, out _);
-            armL = Part(look.arm, mat, -.29f, .9f, out armLF);
-            armR = Part(look.arm, mat, .29f, .9f, out armRF);
-            phase = Random.value * 6;
-        }
-
-        Transform Part(Mesh m, Material mat, float x, float y, out MeshFilter f)
-        {
-            var g = new GameObject(m.name);
+            for (int i = 0; i < bones.Length; i++)
+            {
+                var (x, y, up) = People.Joints[i];
+                bones[i] = new GameObject("Kemik " + i).transform;
+                bones[i].SetParent(up < 0 ? root : bones[up], false);
+                bones[i].localPosition = up < 0 ? new Vector3(x, y, 0) : new Vector3(x - People.Joints[up].x, y - People.Joints[up].y, 0);
+            }
+            var g = new GameObject("Model");
             g.transform.SetParent(root, false);
-            g.transform.localPosition = new Vector3(x, y, 0);
-            f = g.AddComponent<MeshFilter>(); f.sharedMesh = m;
-            g.AddComponent<MeshRenderer>().sharedMaterial = mat;
-            return g.transform;
+            skin = g.AddComponent<SkinnedMeshRenderer>();
+            skin.sharedMaterial = mat; skin.bones = bones; skin.rootBone = bones[0];
+            skin.quality = SkinQuality.Bone2;
+            skin.localBounds = new Bounds(new Vector3(0, 1, 0), new Vector3(2.4f, 2.6f, 2.4f));
+            phase = Random.value * 6;
+            SetLook(look);
         }
 
-        public void SetLook(Look l) { bodyF.sharedMesh = l.body; armLF.sharedMesh = armRF.sharedMesh = l.arm; }
+        /// <summary>Görünüşü değiştirir; boy ve en her seferinde biraz farklı olur.</summary>
+        public void SetLook(Mesh look)
+        {
+            skin.sharedMesh = look;
+            root.localScale = new Vector3(size * Random.Range(.96f, 1.02f), size * Random.Range(.95f, 1.03f), size);
+        }
+
+        void Pose(int bone, float x, float y = 0, float z = 0) => bones[bone].localRotation = MeshKit.Rot(x, y, z);
 
         public void Animate(bool moving, float dt, bool carrying)
         {
-            phase += dt * (moving ? 13 : 3);
-            float s = moving ? Mathf.Sin(phase) * .8f : 0;
-            legL.localRotation = MeshKit.Rot(s, 0, 0);
-            legR.localRotation = MeshKit.Rot(-s, 0, 0);
-            armL.localRotation = MeshKit.Rot(carrying ? -1.35f : -s * .8f, 0, -.174f);
-            armR.localRotation = MeshKit.Rot(carrying ? -1.35f : s * .8f, 0, .174f);
-            body.localPosition = new Vector3(0, moving ? Mathf.Abs(Mathf.Sin(phase)) * .07f : Mathf.Sin(phase) * .012f, 0);
+            phase += dt * (moving ? 11 : 2);
+            stride += ((moving ? 1 : 0) - stride) * Mathf.Min(1, dt * 10);
+            float a = stride, s = Mathf.Sin(phase), c = Mathf.Cos(phase);
+            Pose(6, s * .62f * a); Pose(8, -s * .62f * a);
+            Pose(7, (.12f + Mathf.Max(0, -c) * 1.05f) * a); Pose(9, (.12f + Mathf.Max(0, c) * 1.05f) * a);
+            bones[0].localPosition = new Vector3(0, Mathf.Abs(c) * .035f * a + (1 - a) * s * .004f, 0);
+            Pose(0, .07f * a - (carrying ? .06f : 0), s * .07f * a);
+            Pose(1, 0, -s * .07f * a + (1 - a) * Mathf.Sin(phase * .37f) * .25f);
+            if (carrying) { Pose(2, -.62f); Pose(4, -.62f); Pose(3, -.85f); Pose(5, -.85f); }
+            else
+            {
+                float elbow = -.18f - .45f * a;
+                Pose(2, -s * .55f * a, 0, -.09f); Pose(4, s * .55f * a, 0, .09f); Pose(3, elbow); Pose(5, elbow);
+            }
             root.SetPositionAndRotation(pos, Quaternion.Euler(0, yaw * Mathf.Rad2Deg, 0));
         }
 
-        public void Wave(float time) => armR.localRotation = MeshKit.Rot(-2.6f + Mathf.Sin(time * 8) * .35f, 0, .174f);
+        /// <summary>İşe alınmayı bekleyen aday el sallar.</summary>
+        public void Wave(float time) { Pose(4, -2.5f, 0, .2f); Pose(5, 0, 0, Mathf.Sin(time * 7) * .45f); }
+
+        /// <summary>Kasiyer ürünleri okutur.</summary>
+        public void Scan(float time)
+        {
+            float s = Mathf.Sin(time * 9) * .25f;
+            Pose(2, -.75f + s, 0, -.09f); Pose(4, -.75f - s, 0, .09f); Pose(3, -.7f); Pose(5, -.7f); Pose(1, .25f);
+        }
 
         public void Face(float dx, float dz, float dt)
         {
             float d = Mathf.DeltaAngle(yaw * Mathf.Rad2Deg, Mathf.Atan2(dx, dz) * Mathf.Rad2Deg) * Mathf.Deg2Rad;
-            yaw += d * Mathf.Min(1, dt * 13);
+            yaw += d * Mathf.Min(1, dt * 11);
         }
 
         /// <summary>Hedefe yürür; vardığında true döner.</summary>
@@ -148,6 +171,65 @@ namespace BaskiKralligi
         {
             Object.Destroy(bodyF.sharedMesh); Object.Destroy(headF.sharedMesh); Object.Destroy(printMat);
             Object.Destroy(root.gameObject);
+        }
+    }
+
+    /// <summary>Market kasası: ürünler banttan geçer, okutulur, poşete girer.</summary>
+    public sealed class Till
+    {
+        public sealed class OnBelt { public Item item; public float p; }
+
+        public readonly int index;
+        public readonly float x;
+        public readonly List<OnBelt> belt = new();
+        public readonly List<Item> done = new();
+        public float scan, place, collect, pop = 1;
+        public Actor cashier;
+        readonly Transform root;
+        readonly MeshFilter body;
+        readonly MeshRenderer lamp;
+
+        public Till(int index, Models m, Material solid, Transform parent)
+        {
+            this.index = index; x = Layout.TillX(index);
+            root = new GameObject("Kasa " + (index + 1)).transform;
+            root.SetParent(parent, false);
+            root.position = new Vector3(x, 0, Layout.CounterZ);
+            body = Part("Govde", null, solid, out _);
+            Part("Bant", m.belt, m.beltMat, out _);
+            Part("Ekran", m.screen, m.screenMat, out _);
+            Part("Lamba", m.lamp, m.lampMats[0], out lamp).transform.localPosition = new Vector3(1.36f, 2.75f, .42f);
+        }
+
+        MeshFilter Part(string n, Mesh m, Material mat, out MeshRenderer r)
+        {
+            var g = new GameObject(n);
+            g.transform.SetParent(root, false);
+            var f = g.AddComponent<MeshFilter>(); f.sharedMesh = m;
+            r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = mat;
+            return f;
+        }
+
+        public void SetLevel(Models m, int level, bool animate)
+        {
+            if (body.sharedMesh) Object.Destroy(body.sharedMesh);
+            body.sharedMesh = m.TillBody(level);
+            pop = animate ? .2f : 1;
+        }
+
+        public void SetLamp(Material m) { if (lamp.sharedMaterial != m) lamp.sharedMaterial = m; }
+
+        public void Animate(float dt)
+        {
+            if (pop >= 1) return;
+            pop = Mathf.Min(1, pop + dt * 3);
+            root.localScale = Vector3.one * (1 + Mathf.Sin(pop * 9) * (1 - pop) * .45f - (1 - pop) * .6f);
+        }
+
+        public void Destroy()
+        {
+            Object.Destroy(body.sharedMesh); Object.Destroy(root.gameObject);
+            if (cashier != null) Object.Destroy(cashier.root.gameObject);
         }
     }
 }
