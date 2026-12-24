@@ -65,6 +65,7 @@ namespace BaskiKralligi
             Application.runInBackground = true;   // editörde başka pencere öndeyken de oyun sürsün
 #endif
             S = SaveData.Load();
+            Loc.Use(S.lang);
             sfx = GetComponent<Sfx>(); sfx.On = S.sound;
             models = new Models(solid);
             ui = new UiKit(font);
@@ -86,11 +87,29 @@ namespace BaskiKralligi
             arrow = Prop("Yon oku", models.arrow, false);
             bolt = Prop("Turbo", models.bolt); bolt.gameObject.SetActive(false);
             Hero = new Actor(models.people.hero, solid, transform, 1.2f);
-            Hud = new GameObject("Arayuz", typeof(RectTransform)).AddComponent<Hud>();
-            Hud.Build(this, ui);
+            BuildHud();
             double earned = CollectIdle();
             Rebuild();
-            if (earned > 0) Hud.Toast("Sen yokken +" + UiKit.Fmt(earned));
+            if (earned > 0) Hud.Toast(Loc.T("idle", UiKit.Fmt(earned)));
+        }
+
+        void BuildHud()
+        {
+            bool touched = false;
+            if (Hud) { touched = Hud.Stick.Touched; Hud.gameObject.SetActive(false); Destroy(Hud.gameObject); }
+            Hud = new GameObject("Arayuz", typeof(RectTransform)).AddComponent<Hud>();
+            Hud.Build(this, ui);
+            Hud.Stick.Touched = touched;
+        }
+
+        /// <summary>Dili değiştirir: arayüz ve yerdeki pedler yeni dilde yeniden kurulur.</summary>
+        public void SetLanguage(string code)
+        {
+            S.lang = code; Loc.Use(code);
+            BuildHud();
+            foreach (var p in pads) p.Destroy();
+            pads.Clear();
+            SyncPads(); Hud.Refresh(); S.Write(true);
         }
 
         void Street(string n, Material m, float depth, float y, float z)
@@ -153,7 +172,7 @@ namespace BaskiKralligi
 
         public void ResetGame()
         {
-            S = new SaveData { sound = S.sound };
+            S = new SaveData { sound = S.sound, lang = S.lang };
             Turbo = 0;
             Rebuild();
             S.Write(true);
@@ -165,7 +184,7 @@ namespace BaskiKralligi
         {
             S.branches.Add(new BranchData());
             Travel(S.branches.Count - 1, true);
-            Celebrate(0, 0, S.branches.Count + ". şube! Kazanç ×" + Math.Pow(balance.branchGainGrowth, S.current));
+            Celebrate(0, 0, Loc.T("done.branch", S.branches.Count, Math.Pow(balance.branchGainGrowth, S.current)));
         }
 
         /// <summary>Çalışanı ve kasiyeri olan şube sen yokken yarı hızda kazanır (en çok 2 saat).</summary>
@@ -188,7 +207,7 @@ namespace BaskiKralligi
             double earned = CollectIdle();
             Hud.Fade();
             Rebuild(); S.Write(true);
-            if (!quiet) Hud.Toast(to + 1 + ". şube" + (earned > 0 ? " +" + UiKit.Fmt(earned) : ""));
+            if (!quiet) Hud.Toast(Loc.T("branch", to + 1) + (earned > 0 ? " +" + UiKit.Fmt(earned) : ""));
         }
 
         /// <summary>Mağazayı yana genişletir: 1 sağ, 2 sol.</summary>
@@ -196,7 +215,7 @@ namespace BaskiKralligi
         {
             B.wing = side;
             BuildWorld(); NewCandidate();
-            Celebrate(side == 1 ? 9 : -9, -1, "Mağaza büyüdü!");
+            Celebrate(side == 1 ? 9 : -9, -1, Loc.T("done.grow"));
         }
 
         Item MakeItem(Printer p, float y) => new()
@@ -225,20 +244,20 @@ namespace BaskiKralligi
                 var m = balance.materials[k];
                 while (next < open && B.Level(k, next) > 0) next++;
                 if (next < open)
-                    Want("p" + k + next, Layout.PrinterX(next), Layout.PrinterZ(k), "Yeni\nyazıcı", "Yeni yazıcı", m.baseCost * balance.printerCostMul[next], () =>
+                    Want("p" + k + next, Layout.PrinterX(next), Layout.PrinterZ(k), Loc.T("pad.printer"), Loc.T("goal.printer"), m.baseCost * balance.printerCostMul[next], () =>
                     {
                         B.SetLevel(k, next, 1); SetupPrinter(k, next, true);
-                        Celebrate(Layout.PrinterX(next), Layout.PrinterZ(k), "Yeni yazıcı!");
+                        Celebrate(Layout.PrinterX(next), Layout.PrinterZ(k), Loc.T("done.printer"));
                     }, 2.1f);
                 if (owned <= 1) continue;
                 for (int col = 0; col < BranchData.Columns; col++)
                 {
                     int i = col, l = B.Level(k, i);
                     if (l == 0 || l >= balance.maxLevel) continue;
-                    Want("u" + k + i + l, Layout.PrinterX(i), Layout.PrinterZ(k) - 2.95f, "Seviye\n" + (l + 1), m.name + " yazıcı, seviye " + (l + 1), m.baseCost * balance.levelCostBase * balance.levelCostMul[l], () =>
+                    Want("u" + k + i + l, Layout.PrinterX(i), Layout.PrinterZ(k) - 2.95f, Loc.T("pad.level", l + 1), Loc.T("goal.level", Loc.Material(balance, k), l + 1), m.baseCost * balance.levelCostBase * balance.levelCostMul[l], () =>
                     {
                         B.SetLevel(k, i, l + 1); SetupPrinter(k, i, true);
-                        Celebrate(Layout.PrinterX(i), Layout.PrinterZ(k), l + 1 == balance.maxLevel ? "En üst seviye!" : l + 1 == 3 || l + 1 == 5 ? "Daha çok baskı!" : "Hızlandı!");
+                        Celebrate(Layout.PrinterX(i), Layout.PrinterZ(k), Loc.T(l + 1 == balance.maxLevel ? "done.levelMax" : l + 1 == 3 || l + 1 == 5 ? "done.levelMore" : "done.levelFast"));
                     }, 1.35f);
                 }
             }
@@ -250,41 +269,41 @@ namespace BaskiKralligi
                 if (!t.cashier)
                 {
                     if (S.sold > 2)
-                        Want("c" + i, x, 2.75f, "Kasiyer\nal", "Kasiyer", balance.cashierCost[i], () =>
+                        Want("c" + i, x, 2.75f, Loc.T("pad.cashier"), Loc.T("goal.cashier"), balance.cashierCost[i], () =>
                         {
                             t.cashier = true; SetupTill(i, false);
-                            Celebrate(x, 4, "Kasiyer işe başladı!");
+                            Celebrate(x, 4, Loc.T("done.cashier"));
                         }, 1.5f);
                 }
                 else if (t.lv < balance.maxLevel && owned > 2)
-                    Want("k" + i + t.lv, x, 2.75f, "Hızlı\nkasa " + (t.lv + 1), "Kasa, seviye " + (t.lv + 1), balance.tillLevelCost[i] * balance.levelCostMul[t.lv], () =>
+                    Want("k" + i + t.lv, x, 2.75f, Loc.T("pad.tillLevel", t.lv + 1), Loc.T("goal.tillLevel", t.lv + 1), balance.tillLevelCost[i] * balance.levelCostMul[t.lv], () =>
                     {
                         t.lv++; SetupTill(i, true);
-                        Celebrate(x, 5, "Kasa hızlandı!");
+                        Celebrate(x, 5, Loc.T("done.tillLevel"));
                     }, 1.35f);
             }
             int nt = B.tills.Count;
             if (nt < Layout.MaxTills && B.wing > 0)
-                Want("t" + nt, Layout.TillX(nt), 4.3f, "Yeni\nkasa", "Yeni kasa", balance.tillCost[nt], () =>
+                Want("t" + nt, Layout.TillX(nt), 4.3f, Loc.T("pad.till"), Loc.T("goal.till"), balance.tillCost[nt], () =>
                 {
                     B.tills.Add(new TillData()); SetupTill(nt, true);
-                    Celebrate(Layout.TillX(nt), 5, "Yeni kasa açıldı!");
+                    Celebrate(Layout.TillX(nt), 5, Loc.T("done.till"));
                 }, 2);
-            if (B.wing == 0 && owned > 2) Want("g1", 6.05f, -2.9f, "Yana\nbüyüt", "Mağazayı sağa büyüt", balance.wingCost[1], () => Grow(1), 1.6f);
-            if (B.wing == 1 && B.rooms > 2) Want("g2", -6.05f, -2.9f, "Yana\nbüyüt", "Mağazayı sola büyüt", balance.wingCost[2], () => Grow(2), 1.6f);
+            if (B.wing == 0 && owned > 2) Want("g1", 6.05f, -2.9f, Loc.T("pad.grow"), Loc.T("goal.growRight"), balance.wingCost[1], () => Grow(1), 1.6f);
+            if (B.wing == 1 && B.rooms > 2) Want("g2", -6.05f, -2.9f, Loc.T("pad.grow"), Loc.T("goal.growLeft"), balance.wingCost[2], () => Grow(2), 1.6f);
 
             int r = B.rooms;
             if (r < BranchData.Rooms && B.OwnedIn(r - 1) > 1)
-                Want("r" + r, 0, FrontZ - 1.5f, balance.materials[r].name + "\nodası", balance.materials[r].name + " odası", balance.roomCost[r], () =>
+                Want("r" + r, 0, FrontZ - 1.5f, Loc.T("pad.room", Loc.Material(balance, r)), Loc.T("goal.room", Loc.Material(balance, r)), balance.roomCost[r], () =>
                 {
                     B.rooms++; B.SetLevel(r, 1, 1);
                     BuildWorld(); SetupPrinter(r, 1, true);
-                    Celebrate(0, Layout.PrinterZ(r), balance.materials[r].name + " açıldı!");
+                    Celebrate(0, Layout.PrinterZ(r), Loc.T("done.room", Loc.Material(balance, r)));
                 }, 2.2f);
             if (r == BranchData.Rooms && B.OwnedIn(r - 1) > 1)
-                Want("branch", 0, FrontZ - 1.5f, "Yeni\nşube", "Yeni şube", balance.branchCost, NewBranch, 2.2f);
+                Want("branch", 0, FrontZ - 1.5f, Loc.T("pad.branch"), Loc.T("goal.branch"), balance.branchCost, NewBranch, 2.2f);
             if (B.workers < MaxWorkers && S.sold > 5)
-                Want("w" + B.workers, -5.5f, 3.2f, "İşçi\nal", "Yeni işçi", balance.WorkerCost(B.workers), Hire, 1.7f);
+                Want("w" + B.workers, -5.5f, 3.2f, Loc.T("pad.worker"), Loc.T("goal.worker"), balance.WorkerCost(B.workers), Hire, 1.7f);
 
             for (int i = pads.Count - 1; i >= 0; i--)
                 if (!want.Contains(pads[i].id)) { pads[i].Destroy(); pads.RemoveAt(i); }
@@ -333,7 +352,7 @@ namespace BaskiKralligi
 
         public bool UpgradeMaxed(int i) => S.upgrades[i] >= balance.upgrades[i].max;
         public double UpgradeCost(int i) => Math.Round(balance.upgrades[i].cost * Math.Pow(balance.upgrades[i].growth, S.upgrades[i]) * UpgradeMul);
-        public string UpgradeInfo(int i) => i == 0 ? balance.Carry(S.upgrades[0]) + " parça" : "+%" + S.upgrades[i] * (i == 1 ? 9 : 20);
+        public string UpgradeInfo(int i) => i == 0 ? Loc.T("items", balance.Carry(S.upgrades[0])) : Loc.T("percent", S.upgrades[i] * (i == 1 ? 9 : 20));
 
         public void BuyUpgrade(int i)
         {
@@ -341,7 +360,7 @@ namespace BaskiKralligi
             if (UpgradeMaxed(i) || B.coins < c) { sfx.Blip(160, .12f, Wave.Square, .06f); return; }
             B.coins -= c; S.upgrades[i]++;
             sfx.Blip(520, .2f, Wave.Triangle, .16f, 1040);
-            Hud.Plus(balance.upgrades[i].name + " +", Hero.pos + Vector3.up * 2.2f);
+            Hud.Plus(Loc.Upgrade(balance, i) + " +", Hero.pos + Vector3.up * 2.2f);
             Hud.Refresh(); S.Write(true);
         }
 
@@ -554,7 +573,7 @@ namespace BaskiKralligi
             }
             bolt.Rotate(0, dt * 172, 0, Space.World);
             boltLife -= dt;
-            if (Hero.Near(bolt.position.x, bolt.position.z, 1)) { Turbo = balance.turboSeconds; Hud.Toast("Turbo!"); sfx.Fanfare(); boltLife = 0; }
+            if (Hero.Near(bolt.position.x, bolt.position.z, 1)) { Turbo = balance.turboSeconds; Hud.Toast(Loc.T("turbo")); sfx.Fanfare(); boltLife = 0; }
             if (boltLife <= 0) { bolt.gameObject.SetActive(false); boltT = balance.turboEvery; }
         }
 

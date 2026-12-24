@@ -124,7 +124,7 @@ namespace BaskiKralligi
             for (int i = 0; i < Mathf.Min(8, 3 + c.need); i++)
                 flying.Add(new FlyCoin { from = c.a.pos + Vector3.up * 1.4f, to = new Vector3(t.x - 1.05f + Random.Range(-.3f, .3f), .95f, 4.6f + Random.Range(-.3f, .3f)), t = i * -.05f });
             sfx.Blip(880, .12f, Wave.Sine, .1f, 1320);
-            if (c.vip) { Hud.Toast("VIP müşteri! ×" + balance.vipMultiplier); sfx.Fanfare(); }
+            if (c.vip) { Hud.Toast(Loc.T("vip", balance.vipMultiplier)); sfx.Fanfare(); }
             c.st = Mood.Leave; c.t = .2f;
             if (!pads.Any(p => p.id[0] == 'c' || p.id[0] == 'w')) SyncPads();
         }

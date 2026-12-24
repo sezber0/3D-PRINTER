@@ -36,7 +36,7 @@ namespace BaskiKralligi
             var w = candidate ?? NewWorker(B.workers, new Vector3(-5.5f, 0, 4.7f));
             candidate = null; w.path.Clear();
             workers.Add(w); B.workers++;
-            Celebrate(-5.5f, 3.5f, "İşçi işe başladı!");
+            Celebrate(-5.5f, 3.5f, Loc.T("done.worker"));
             NewCandidate();
         }
 

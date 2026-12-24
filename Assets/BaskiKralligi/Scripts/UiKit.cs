@@ -170,15 +170,8 @@ namespace BaskiKralligi
             return r;
         }
 
-        /// <summary>Türkçe kısa sayı: 1,5K / 12M / 3Mr.</summary>
-        public static string Fmt(double n)
-        {
-            n = System.Math.Floor(n + 1e-6);
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
-            foreach (var (d, s) in new[] { (1e12, "T"), (1e9, "Mr"), (1e6, "M"), (1e3, "K") })
-                if (n >= d) return (System.Math.Floor(n / d * 10) / 10).ToString(n / d < 100 ? "0.#" : "0", inv).Replace('.', ',') + s;
-            return n.ToString("0", inv);
-        }
+        /// <summary>Seçili dile göre kısa sayı.</summary>
+        public static string Fmt(double n) => Loc.Number(n);
     }
 
     /// <summary>Yerdeki satın alma pedi. Üzerinde durunca altın akar.</summary>

@@ -51,6 +51,7 @@ namespace BaskiKralligi
         public List<BranchData> branches = new() { new BranchData() };
         public int[] upgrades = new int[3];
         public bool sound = true;
+        public string lang = "";   // boşsa cihazın dili
         public long sold;
 
         public BranchData Branch => branches[current];

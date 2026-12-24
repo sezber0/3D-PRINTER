@@ -16,8 +16,8 @@ namespace BaskiKralligi
         Game game;
         UiKit ui;
         Canvas canvas;
-        RectTransform safe, purse, goal, goalBar, ups, boost, hint, finger, menu, map, list;
-        Text coins, goalName, goalCost, boostText, toast, menuTitle, menuInfo, soundText, resetText;
+        RectTransform safe, purse, goal, goalBar, ups, boost, hint, finger, menu, map, list, langs;
+        Text coins, goalName, goalCost, boostText, toast, menuTitle, menuInfo, soundText, langText, resetText;
         Image resetBg, fade;
         readonly UpButton[] up = new UpButton[3];
         readonly List<Floater> floaters = new();
@@ -91,7 +91,7 @@ namespace BaskiKralligi
             boost.gameObject.SetActive(false);
 
             hint = UiKit.Rect("Ipucu", safe, bc, bc, bc, new Vector2(0, 130), new Vector2(360, 120));
-            ui.Label(UiKit.Rect("Yazi", hint, new Vector2(0, 0), new Vector2(1, 0), bc, Vector2.zero, new Vector2(0, 44)), "Sürükle, topla, sat!", 30, Color.white, TextAnchor.MiddleCenter, 3.5f);
+            ui.Label(UiKit.Rect("Yazi", hint, new Vector2(0, 0), new Vector2(1, 0), bc, Vector2.zero, new Vector2(0, 44)), Loc.T("hint"), 30, Color.white, TextAnchor.MiddleCenter, 3.5f);
             finger = UiKit.Rect("Parmak", hint, tc, tc, c, new Vector2(0, -24), Vector2.one * 40);
             ui.Img(finger, UiKit.Ink, ui.circle);
             var fi = UiKit.Fill("Ic", finger); fi.sizeDelta = Vector2.one * -9; ui.Img(fi, Color.white, ui.circle);
@@ -107,7 +107,7 @@ namespace BaskiKralligi
                 var face = UiKit.Fill("Yuz", b.rt);
                 b.bg = ui.Rounded(face, Color.white, 16, true);
                 Click(face, b.bg, () => { Stick.Touched = true; game.BuyUpgrade(k); });
-                b.name = Row(face, game.Balance.upgrades[i].name, 15, -6, 20);
+                b.name = Row(face, Loc.Upgrade(game.Balance, i), 15, -6, 20);
                 b.price = Row(face, "", 21, -26, 24);
                 b.info = Row(face, "", 13, -50, 18);
             }
@@ -118,6 +118,7 @@ namespace BaskiKralligi
 
             BuildMenu(c, tc);
             BuildMap(c, tc);
+            BuildLanguages(c, tc);
             fade = ui.Img(UiKit.Fill("Gecis", transform), UiKit.Ink);
             fade.gameObject.SetActive(false);
             Refresh();
@@ -147,7 +148,7 @@ namespace BaskiKralligi
         {
             menu = UiKit.Fill("Menu", transform);
             ui.Img(menu, new Color(.165f, .13f, .25f, .7f), null, true);
-            var box = UiKit.Rect("Kutu", menu, c, c, c, Vector2.zero, new Vector2(320, 322));
+            var box = UiKit.Rect("Kutu", menu, c, c, c, Vector2.zero, new Vector2(320, 382));
             ui.Rounded(box, Color.white, 24);
             menuTitle = ui.Label(UiKit.Rect("Baslik", box, tc, tc, tc, new Vector2(0, -18), new Vector2(280, 34)), "", 26, UiKit.Ink);
             menuInfo = ui.Label(UiKit.Rect("Bilgi", box, tc, tc, tc, new Vector2(0, -56), new Vector2(276, 62)), "", 15, UiKit.Ink);
@@ -159,14 +160,47 @@ namespace BaskiKralligi
                 Click(r, bg, a);
                 return ui.Label(UiKit.Fill("Yazi", r), s, 18, UiKit.Ink);
             }
-            Btn("Devam et", -128, UiKit.Gold, () => OpenMenu(false), out _);
-            soundText = Btn("Ses", -188, UiKit.Gold, () => { game.ToggleSound(); OpenMenu(true); }, out _);
-            resetText = Btn("Baştan başla", -248, MeshKit.Hex("#f1ecf7"), () =>
+            Btn(Loc.T("menu.resume"), -128, UiKit.Gold, () => OpenMenu(false), out _);
+            langText = Btn(Loc.T("menu.language", Loc.Names[Loc.Current]), -188, UiKit.Gold, () => OpenLanguages(true), out _);
+            soundText = Btn("", -248, UiKit.Gold, () => { game.ToggleSound(); OpenMenu(true); }, out _);
+            resetText = Btn(Loc.T("menu.reset"), -308, MeshKit.Hex("#f1ecf7"), () =>
             {
-                if (!resetSure) { resetSure = true; resetText.text = "Emin misin? Her şey silinir"; resetText.color = Color.white; resetBg.color = UiKit.Coral; return; }
+                if (!resetSure) { resetSure = true; resetText.text = Loc.T("menu.resetSure"); resetText.color = Color.white; resetBg.color = UiKit.Coral; return; }
                 game.ResetGame(); OpenMenu(false);
             }, out resetBg);
             menu.gameObject.SetActive(false);
+        }
+
+        void BuildLanguages(Vector2 c, Vector2 tc)
+        {
+            const float step = 58;
+            int n = Loc.Codes.Length;
+            langs = UiKit.Fill("Diller", transform);
+            ui.Img(langs, new Color(.165f, .13f, .25f, .7f), null, true);
+            var box = UiKit.Rect("Kutu", langs, c, c, c, Vector2.zero, new Vector2(320, 74 + n * step + 66));
+            ui.Rounded(box, Color.white, 24);
+            ui.Label(UiKit.Rect("Baslik", box, tc, tc, tc, new Vector2(0, -18), new Vector2(280, 34)), Loc.T("menu.pickLanguage"), 26, UiKit.Ink);
+            for (int i = 0; i <= n; i++)
+            {
+                int k = i;
+                bool close = i == n;
+                var r = UiKit.Rect(close ? "Kapat" : Loc.Codes[i], box, tc, tc, tc, new Vector2(0, -66 - i * step - (close ? 8 : 0)), new Vector2(276, 50));
+                Click(r, ui.Rounded(r, i == Loc.Current ? UiKit.Gold : MeshKit.Hex("#f1ecf7"), 14, true), () =>
+                {
+                    if (close || k == Loc.Current) OpenLanguages(false);
+                    else { game.SetLanguage(Loc.Codes[k]); game.Hud.OpenMenu(true); }
+                });
+                ui.Label(UiKit.Fill("Yazi", r), close ? Loc.T("close") : Loc.Names[i], 18, UiKit.Ink);
+            }
+            langs.gameObject.SetActive(false);
+        }
+
+        /// <summary>Dil listesini menünün yerinde açar, kapanınca menüye döner.</summary>
+        public void OpenLanguages(bool on)
+        {
+            OpenMenu(true);
+            menu.gameObject.SetActive(!on);
+            langs.gameObject.SetActive(on);
         }
 
         void BuildMap(Vector2 c, Vector2 tc)
@@ -175,7 +209,7 @@ namespace BaskiKralligi
             ui.Img(map, new Color(.165f, .13f, .25f, .7f), null, true);
             var box = UiKit.Rect("Kutu", map, c, c, c, Vector2.zero, new Vector2(330, 432));
             ui.Rounded(box, Color.white, 24);
-            ui.Label(UiKit.Rect("Baslik", box, tc, tc, tc, new Vector2(0, -16), new Vector2(280, 34)), "Şubelerin", 26, UiKit.Ink);
+            ui.Label(UiKit.Rect("Baslik", box, tc, tc, tc, new Vector2(0, -16), new Vector2(280, 34)), Loc.T("map.title"), 26, UiKit.Ink);
             var view = UiKit.Rect("Liste", box, tc, tc, tc, new Vector2(0, -60), new Vector2(296, 292));
             ui.Img(view, Color.clear, null, true);
             view.gameObject.AddComponent<RectMask2D>();
@@ -184,7 +218,7 @@ namespace BaskiKralligi
             sr.content = list; sr.viewport = view; sr.horizontal = false; sr.movementType = ScrollRect.MovementType.Clamped; sr.scrollSensitivity = 20;
             var close = UiKit.Rect("Kapat", box, tc, tc, tc, new Vector2(0, -366), new Vector2(296, 50));
             Click(close, ui.Rounded(close, UiKit.Gold, 14, true), () => OpenMap(false));
-            ui.Label(UiKit.Fill("Yazi", close), "Kapat", 18, UiKit.Ink);
+            ui.Label(UiKit.Fill("Yazi", close), Loc.T("close"), 18, UiKit.Ink);
             map.gameObject.SetActive(false);
         }
 
@@ -206,15 +240,15 @@ namespace BaskiKralligi
                 Vector2 left = new(0, .5f), right = new(1, .5f), top = new(0, 1);
                 var pal = game.Balance.palettes;
                 ui.Rounded(UiKit.Rect("Renk", row, left, left, left, new Vector2(8, 0), Vector2.one * 34), locked ? MeshKit.Hex("#c9c2d6") : pal[i % pal.Length].wall, 10);
-                ui.Label(UiKit.Rect("Ad", row, top, top, top, new Vector2(52, -7), new Vector2(150, 22)), i + 1 + ". şube", 17, UiKit.Ink, TextAnchor.MiddleLeft);
-                string info = "Son şubede Altın odasını büyütünce açılır";
-                if (!locked) { var b = s.branches[i]; info = UiKit.Fmt(b.coins) + " altın" + (here ? "" : b.RunsAlone ? ", çalışıyor" : ", çalışan yok"); }
+                ui.Label(UiKit.Rect("Ad", row, top, top, top, new Vector2(52, -7), new Vector2(150, 22)), Loc.T("branch", i + 1), 17, UiKit.Ink, TextAnchor.MiddleLeft);
+                string info = Loc.T("map.locked");
+                if (!locked) { var b = s.branches[i]; info = Loc.T(here ? "map.here" : b.RunsAlone ? "map.running" : "map.idle", UiKit.Fmt(b.coins)); }
                 var t = ui.Label(UiKit.Rect("Bilgi", row, top, top, top, new Vector2(52, -29), new Vector2(locked ? 236 : 150, 24)), info, 13, MeshKit.Hex("#5d5475"), TextAnchor.MiddleLeft);
                 t.resizeTextForBestFit = true; t.resizeTextMinSize = 9; t.resizeTextMaxSize = 13; t.horizontalOverflow = HorizontalWrapMode.Wrap; t.verticalOverflow = VerticalWrapMode.Truncate;
                 if (locked) continue;
                 var go = UiKit.Rect("Git", row, right, right, right, new Vector2(-8, 0), new Vector2(here ? 80 : 64, 44));
                 if (!here) Click(go, ui.Rounded(go, UiKit.Gold, 12, true), () => { OpenMap(false); game.Travel(k); });
-                ui.Label(UiKit.Fill("Yazi", go), here ? "Buradasın" : "Git", here ? 14 : 17, here ? MeshKit.Hex("#5d5475") : UiKit.Ink);
+                ui.Label(UiKit.Fill("Yazi", go), Loc.T(here ? "map.youAreHere" : "map.go"), here ? 14 : 17, here ? MeshKit.Hex("#5d5475") : UiKit.Ink);
             }
             list.sizeDelta = new Vector2(0, (s.branches.Count + 1) * step - 8);
             list.anchoredPosition = Vector2.zero;
@@ -228,11 +262,11 @@ namespace BaskiKralligi
             game.Paused = on;
             Stick.Release();
             menu.gameObject.SetActive(on);
-            resetSure = false; resetText.text = "Baştan başla"; resetText.color = UiKit.Ink; resetBg.color = MeshKit.Hex("#f1ecf7");
+            resetSure = false; resetText.text = Loc.T("menu.reset"); resetText.color = UiKit.Ink; resetBg.color = MeshKit.Hex("#f1ecf7");
             var s = game.S;
-            soundText.text = "Ses: " + (s.sound ? "açık" : "kapalı");
-            menuTitle.text = s.current + 1 + ". şube";
-            menuInfo.text = UiKit.Fmt(s.sold) + " ürün satıldı, " + game.B.workers + " işçi, " + game.B.tills.Count + " kasa çalışıyor. İlerlemen bu cihazda saklanır.";
+            soundText.text = Loc.T(s.sound ? "menu.soundOn" : "menu.soundOff");
+            menuTitle.text = Loc.T("branch", s.current + 1);
+            menuInfo.text = Loc.T("menu.info", UiKit.Fmt(s.sold), game.B.workers, game.B.tills.Count);
         }
 
         public void Toast(string s) { toast.text = s; toastAge = 0; toast.gameObject.SetActive(true); }
@@ -259,13 +293,13 @@ namespace BaskiKralligi
             goal.sizeDelta = new Vector2(Mathf.Min(300, avail), 46);
             goal.anchoredPosition = new Vector2(left + avail / 2, -12);
             var g = game.GoalPad();
-            Set(goalName, g != null ? g.goal : "Dükkânı büyüt");
+            Set(goalName, g != null ? g.goal : Loc.T("goal.none"));
             Set(goalCost, g != null ? UiKit.Fmt(g.cost) : "");
             goalBar.anchorMax = new Vector2(g != null ? Mathf.Clamp01((float)((g.paid + coinsNow) / g.cost)) : 1, 1);
             for (int i = 0; i < 3; i++)
             {
                 bool max = game.UpgradeMaxed(i), ok = !max && coinsNow >= game.UpgradeCost(i);
-                Set(up[i].price, max ? "Tamam" : UiKit.Fmt(game.UpgradeCost(i)));
+                Set(up[i].price, max ? Loc.T("max") : UiKit.Fmt(game.UpgradeCost(i)));
                 Set(up[i].info, game.UpgradeInfo(i));
                 up[i].bg.color = ok ? UiKit.Gold : (Color)MeshKit.Hex("#e9e4f2");
                 up[i].shade.color = ok ? (Color)MeshKit.Hex("#d98a00") : new Color(0, 0, 0, .2f);
@@ -273,7 +307,7 @@ namespace BaskiKralligi
                 up[i].rt.name = ok ? "ok" : "bekle";
             }
             boost.gameObject.SetActive(game.Turbo > 0);
-            if (game.Turbo > 0) Set(boostText, "Turbo " + Mathf.CeilToInt(game.Turbo) + " sn");
+            if (game.Turbo > 0) Set(boostText, Loc.T("turbo.left", Mathf.CeilToInt(game.Turbo)));
         }
 
         void Update()
@@ -282,7 +316,7 @@ namespace BaskiKralligi
             var kb = Keyboard.current;   // Android geri tuşu da Escape olarak gelir
             if (kb != null && kb.escapeKey.wasPressedThisFrame)
             {
-                if (map.gameObject.activeSelf) OpenMap(false); else OpenMenu(!menu.gameObject.activeSelf);
+                if (langs.gameObject.activeSelf) OpenLanguages(false); else if (map.gameObject.activeSelf) OpenMap(false); else OpenMenu(!menu.gameObject.activeSelf);
             }
 
             var size = new Vector2(Screen.width, Screen.height);
