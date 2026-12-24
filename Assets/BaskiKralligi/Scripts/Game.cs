@@ -190,12 +190,20 @@ namespace BaskiKralligi
         /// <summary>Çalışanı ve kasiyeri olan şube sen yokken yarı hızda kazanır (en çok 2 saat).</summary>
         double CollectIdle()
         {
-            if (B.last <= 0 || !B.RunsAlone) return 0;
-            double seconds = Math.Max(0, Math.Min(balance.idleMaxHours * 3600, (SaveData.Now - B.last) / 1000.0));
-            double a = Math.Floor(seconds * B.rate * balance.idleShare);
+            double a = Idle(B, out _);
             if (a < 1) return 0;
             B.coins += a;
             return a;
+        }
+
+        /// <summary>Şubenin son görüldüğünden beri biriktirdiği altın. Süre sınırına gelince full olur ve artmaz.</summary>
+        public double Idle(BranchData b, out bool full)
+        {
+            full = false;
+            if (b.last <= 0 || !b.RunsAlone) return 0;
+            double max = balance.idleMaxHours * 3600, seconds = Math.Max(0, Math.Min(max, (SaveData.Now - b.last) / 1000.0));
+            full = seconds >= max;
+            return Math.Floor(seconds * b.rate * balance.idleShare);
         }
 
         /// <summary>Başka bir şubeye geçer.</summary>

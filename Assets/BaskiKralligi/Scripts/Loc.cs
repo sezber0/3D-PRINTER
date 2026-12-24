@@ -97,6 +97,8 @@ namespace BaskiKralligi
             { "map.idle", new[] { "{0} altın, çalışan yok", "{0} coins, no staff", "{0} Gold, kein Personal", "{0}金币，无员工", "{0} सिक्के, कर्मचारी नहीं" } },
             { "map.youAreHere", new[] { "Buradasın", "Here", "Hier", "当前", "यहाँ" } },
             { "map.go", new[] { "Git", "Go", "Los", "前往", "जाएँ" } },
+            { "card.full", new[] { "Dolu!", "Full!", "Voll!", "已满！", "भर गया!" } },
+            { "card.noStaff", new[] { "Çalışan yok", "No staff", "Kein Personal", "无员工", "कर्मचारी नहीं" } },
             { "close", new[] { "Kapat", "Close", "Schließen", "关闭", "बंद करें" } },
         };
 

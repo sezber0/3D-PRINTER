@@ -11,6 +11,7 @@ namespace BaskiKralligi
     public class Hud : MonoBehaviour
     {
         class UpButton { public RectTransform rt; public Image bg, shade; public Text name, price, info; }
+        class BranchCard { public int branch; public bool running; public RectTransform badge; public Image bg; public Text name, amount; }
         class Floater { public Text t; public RectTransform rt; public Vector2 from; public float age; }
 
         Game game;
@@ -21,6 +22,10 @@ namespace BaskiKralligi
         Image resetBg, fade;
         readonly UpButton[] up = new UpButton[3];
         readonly List<Floater> floaters = new();
+        readonly List<BranchCard> cards = new();
+        const int MaxCards = 5;
+        RectTransform cardArea;
+        int cardBranch = -1, cardCount;   // kartlar hangi şube ve şube sayısı için kuruldu
         Rect lastSafe;
         Vector2 lastSize;
         float toastAge = 99, coinPop, fadeAge = 99;
@@ -84,6 +89,8 @@ namespace BaskiKralligi
             Click(shop, Shadowed(shop, Color.white, 14), () => OpenMap(true));
             RectTransform Bar(float x, float y, float w, float h, Color col) { var b = UiKit.Rect("Simge", shop, c, c, c, new Vector2(x, y), new Vector2(w, h)); ui.Rounded(b, col, 1.5f); return b; }
             Bar(0, 8, 26, 9, UiKit.Ink); Bar(0, -4, 21, 18, UiKit.Ink); Bar(0, -4, 15, 12, Color.white); Bar(0, -7, 6, 9, UiKit.Ink);
+
+            cardArea = UiKit.Rect("Sube kartlari", safe, tr, tr, tr, new Vector2(-14, -130), new Vector2(128, 0));
 
             boost = UiKit.Rect("Turbo", safe, tc, tc, tc, new Vector2(0, -70), new Vector2(130, 32));
             ui.Rounded(boost, UiKit.Gold, 16);
@@ -169,6 +176,54 @@ namespace BaskiKralligi
                 game.ResetGame(); OpenMenu(false);
             }, out resetBg);
             menu.gameObject.SetActive(false);
+        }
+
+        /// <summary>Bulunulan şube dışındaki şubeler için küçük kartlar. Çok şube varsa en yenileri gösterilir.</summary>
+        void BuildCards()
+        {
+            for (int i = cardArea.childCount - 1; i >= 0; i--) Destroy(cardArea.GetChild(i).gameObject);
+            cards.Clear();
+            var s = game.S;
+            cardBranch = s.current; cardCount = s.branches.Count;
+            Vector2 left = new(0, .5f), top = new(0, 1), c = new(.5f, .5f);
+            var pal = game.Balance.palettes;
+            int skip = cardCount - 1 - MaxCards;
+            for (int i = 0; i < cardCount; i++)
+            {
+                if (i == s.current || skip-- > 0) continue;
+                int k = i;
+                var r = UiKit.Rect("Kart " + (i + 1), cardArea, Vector2.one, Vector2.one, Vector2.one, new Vector2(0, -54 * cards.Count), new Vector2(128, 46));
+                var card = new BranchCard { branch = i, bg = Shadowed(r, Color.white, 14) };
+                Click(r, card.bg, () => game.Travel(k));
+                card.badge = UiKit.Rect("Renk", r, left, left, c, new Vector2(24, 0), Vector2.one * 32);
+                ui.Rounded(card.badge, pal[i % pal.Length].wall, 10);
+                ui.Label(UiKit.Fill("No", card.badge), (i + 1).ToString(), 18, Color.white);
+                card.name = ui.Label(UiKit.Rect("Ad", r, top, top, top, new Vector2(47, -1), new Vector2(76, 20)), "", 12, UiKit.Ink, TextAnchor.MiddleLeft);
+                card.amount = ui.Label(UiKit.Rect("Altin", r, top, top, top, new Vector2(47, -17), new Vector2(76, 28)), "", 17, UiKit.Ink, TextAnchor.MiddleLeft);
+                foreach (var t in new[] { card.name, card.amount })
+                {
+                    t.resizeTextForBestFit = true; t.resizeTextMinSize = 8; t.resizeTextMaxSize = t.fontSize;
+                    t.horizontalOverflow = HorizontalWrapMode.Wrap; t.verticalOverflow = VerticalWrapMode.Truncate;
+                }
+                cards.Add(card);
+            }
+        }
+
+        /// <summary>Kartlardaki biriken altını ve durumu yeniler.</summary>
+        void RefreshCards()
+        {
+            var s = game.S;
+            if (cardBranch != s.current || cardCount != s.branches.Count) BuildCards();
+            foreach (var card in cards)
+            {
+                var b = s.branches[card.branch];
+                double gold = game.Idle(b, out bool full);
+                card.running = b.RunsAlone && !full;
+                Set(card.name, full ? Loc.T("card.full") : Loc.T("branch", card.branch + 1));
+                Set(card.amount, b.RunsAlone ? "+" + UiKit.Fmt(gold) : Loc.T("card.noStaff"));
+                card.bg.color = full ? UiKit.Gold : b.RunsAlone ? Color.white : (Color)MeshKit.Hex("#e9e4f2");
+                card.amount.color = b.RunsAlone ? UiKit.Ink : (Color)MeshKit.Hex("#6c6483");
+            }
         }
 
         void BuildLanguages(Vector2 c, Vector2 tc)
@@ -306,6 +361,7 @@ namespace BaskiKralligi
                 up[i].name.color = up[i].price.color = up[i].info.color = ok ? UiKit.Ink : (Color)MeshKit.Hex("#6c6483");
                 up[i].rt.name = ok ? "ok" : "bekle";
             }
+            RefreshCards();
             boost.gameObject.SetActive(game.Turbo > 0);
             if (game.Turbo > 0) Set(boostText, Loc.T("turbo.left", Mathf.CeilToInt(game.Turbo)));
         }
@@ -336,6 +392,9 @@ namespace BaskiKralligi
                 up[i].rt.localScale = Vector3.one * (1 + .05f * Mathf.Sin(n * Mathf.PI));
                 up[i].rt.localRotation = Quaternion.Euler(0, 0, 1.5f * Mathf.Sin(n * Mathf.PI * 2));
             }
+            // çalışan şubenin simgesi hafifçe zıplar
+            foreach (var card in cards)
+                card.badge.localScale = Vector3.one * (card.running && !game.Paused ? 1 + .08f * Mathf.Abs(Mathf.Sin(time * 4 + card.branch)) : 1);
             if (fadeAge < .7f)
             {
                 fadeAge += dt;
